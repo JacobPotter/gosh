@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io/fs"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 )
@@ -16,6 +17,56 @@ func main() {
 
 	paths := strings.Split(path, string(os.PathListSeparator))
 
+	executables := findExecutables(paths)
+
+	for {
+		_, err := fmt.Fprint(os.Stdout, "$ ")
+		if err != nil {
+			return
+		}
+
+		// Wait for user input
+		input, err := reader.ReadString('\n')
+		if err != nil {
+			return
+		}
+		command := input[:len(input)-1]
+
+		cmdSplit := strings.Split(command, " ")
+
+		if len(cmdSplit) == 0 {
+			continue
+		}
+
+		cmd := cmdSplit[0]
+		args := cmdSplit[1:]
+
+		e, ok := executables[cmd]
+		if !ok {
+			fmt.Fprintf(os.Stderr, "%s: not found\n", cmd)
+			continue
+		}
+		if e.builtin {
+			err = handleBuiltins(cmd, args, executables)
+			if err != nil {
+				fmt.Fprintln(os.Stderr, err.Error())
+				continue
+			}
+		} else {
+			out, err := exec.Command(cmd, args...).Output()
+			if err != nil {
+				fmt.Fprintf(os.Stderr, "Error from %s: %s\n", e.path, err.Error())
+				continue
+			}
+			fmt.Fprint(os.Stdout, string(out))
+			continue
+		}
+
+	}
+
+}
+
+func findExecutables(paths []string) map[string]executable {
 	executables := make(map[string]executable)
 
 	for _, p := range paths {
@@ -27,12 +78,12 @@ func main() {
 			if e.IsDir() {
 				continue
 			}
-			exec, err := isExecutable(e)
+			canExec, err := isExecutable(e)
 			if err != nil {
 				continue
 			}
 
-			if exec {
+			if canExec {
 				if _, ok := executables[e.Name()]; ok {
 					continue
 				}
@@ -55,67 +106,35 @@ func main() {
 			path:    executables[builtin].path,
 		}
 	}
-
-	for {
-		//Uncomment this block to pass the first stage
-		_, err := fmt.Fprint(os.Stdout, "$ ")
-		if err != nil {
-			return
-		}
-
-		// Wait for user input
-		input, err := reader.ReadString('\n')
-		if err != nil {
-			return
-		}
-		command := input[:len(input)-1]
-
-		cmdSplit := strings.Split(command, " ")
-
-		if len(cmdSplit) == 0 {
-			continue
-		}
-
-		exec, ok := executables[cmdSplit[0]]
-
-		if !ok {
-			fmt.Fprintf(os.Stderr, "%s: not found\n", cmdSplit[0])
-		}
-
-		if exec.builtin {
-			err = handleBuiltins(cmdSplit, executables)
-			if err != nil {
-				fmt.Fprintln(os.Stderr, err.Error())
-			}
-		}
-
-	}
-
+	return executables
 }
 
-func handleBuiltins(cmdSplit []string, executables map[string]executable) error {
-	switch cmdSplit[0] {
+func handleBuiltins(cmd string, args []string, executables map[string]executable) error {
+	switch cmd {
 	case "exit":
-		code, err := strconv.ParseInt(cmdSplit[1], 10, 64)
+		if len(args) == 0 {
+			os.Exit(0)
+		}
+		code, err := strconv.ParseInt(args[0], 10, 64)
 		if err != nil {
-			return fmt.Errorf("invalid exit code: %s", cmdSplit[1])
+			return fmt.Errorf("invalid exit code: %s", args[0])
 		}
 		os.Exit(int(code))
 	case "echo":
-		str := strings.Join(cmdSplit[1:], " ")
+		str := strings.Join(args, " ")
 		fmt.Fprintln(os.Stdout, str)
 	case "type":
-		if e, ok := executables[cmdSplit[1]]; ok {
+		if e, ok := executables[args[0]]; ok {
 			if e.builtin {
-				fmt.Fprintf(os.Stdout, "%s is a shell builtin\n", cmdSplit[1])
+				fmt.Fprintf(os.Stdout, "%s is a shell builtin\n", args[0])
 				return nil
 
 			} else {
-				fmt.Fprintf(os.Stdout, "%s is %s/%s\n", cmdSplit[1], e.path, cmdSplit[1])
+				fmt.Fprintf(os.Stdout, "%s is %s/%s\n", args[0], e.path, args[0])
 				return nil
 			}
 		} else {
-			return fmt.Errorf("%s: not found", cmdSplit[1])
+			return fmt.Errorf("%s: not found", args[0])
 		}
 
 	default:
