@@ -14,8 +14,10 @@ func main() {
 	}
 
 	// Wait for user input
-	_, err = bufio.NewReader(os.Stdin).ReadString('\n')
+	command, err := bufio.NewReader(os.Stdin).ReadString('\n')
 	if err != nil {
 		return
 	}
+	fmt.Printf("%s: command not found\n", command[:len(command)-1])
+
 }
