@@ -98,6 +98,7 @@ func findExecutables(paths []string) map[string]executable {
 		"exit",
 		"echo",
 		"type",
+		"pwd",
 	}
 
 	for _, builtin := range builtins {
@@ -136,7 +137,12 @@ func handleBuiltins(cmd string, args []string, executables map[string]executable
 		} else {
 			return fmt.Errorf("%s: not found", args[0])
 		}
-
+	case "pwd":
+		path, err := os.Getwd()
+		if err != nil {
+			return err
+		}
+		fmt.Fprintln(os.Stdout, path)
 	default:
 		return nil
 	}
