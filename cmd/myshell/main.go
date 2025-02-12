@@ -47,7 +47,7 @@ func main() {
 			continue
 		}
 		if e.builtin {
-			err = handleBuiltins(cmd, args, executables)
+			err = handleBuiltins(builtin(cmd), args, executables)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err.Error())
 				continue
@@ -94,25 +94,26 @@ func findExecutables(paths []string) map[string]executable {
 		}
 	}
 
-	builtins := []string{
-		"exit",
-		"echo",
-		"type",
-		"pwd",
+	builtins := []builtin{
+		Exit,
+		Echo,
+		Type,
+		Pwd,
+		Cd,
 	}
 
-	for _, builtin := range builtins {
-		executables[builtin] = executable{
+	for _, b := range builtins {
+		executables[string(b)] = executable{
 			builtin: true,
-			path:    executables[builtin].path,
+			path:    executables[string(b)].path,
 		}
 	}
 	return executables
 }
 
-func handleBuiltins(cmd string, args []string, executables map[string]executable) error {
+func handleBuiltins(cmd builtin, args []string, executables map[string]executable) error {
 	switch cmd {
-	case "exit":
+	case Exit:
 		if len(args) == 0 {
 			os.Exit(0)
 		}
@@ -121,10 +122,10 @@ func handleBuiltins(cmd string, args []string, executables map[string]executable
 			return fmt.Errorf("invalid exit code: %s", args[0])
 		}
 		os.Exit(int(code))
-	case "echo":
+	case Echo:
 		str := strings.Join(args, " ")
 		fmt.Fprintln(os.Stdout, str)
-	case "type":
+	case Type:
 		if e, ok := executables[args[0]]; ok {
 			if e.builtin {
 				fmt.Fprintf(os.Stdout, "%s is a shell builtin\n", args[0])
@@ -137,12 +138,21 @@ func handleBuiltins(cmd string, args []string, executables map[string]executable
 		} else {
 			return fmt.Errorf("%s: not found", args[0])
 		}
-	case "pwd":
+	case Pwd:
 		path, err := os.Getwd()
 		if err != nil {
 			return err
 		}
 		fmt.Fprintln(os.Stdout, path)
+	case Cd:
+		if len(args) == 0 {
+			return nil
+		}
+		path := args[0]
+		err := os.Chdir(path)
+		if err != nil {
+			return fmt.Errorf("cd: %s: No such file or directory", path)
+		}
 	default:
 		return nil
 	}
@@ -161,3 +171,13 @@ type executable struct {
 	builtin bool
 	path    string
 }
+
+type builtin string
+
+const (
+	Echo builtin = "echo"
+	Exit builtin = "exit"
+	Type builtin = "type"
+	Pwd  builtin = "pwd"
+	Cd   builtin = "cd"
+)
