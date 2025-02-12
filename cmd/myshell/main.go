@@ -25,17 +25,22 @@ func main() {
 		}
 		command := input[:len(input)-1]
 
-		if strings.HasPrefix(command, "exit") {
-			commands := strings.Split(command, " ")
+		commands := strings.Split(command, " ")
+
+		switch commands[0] {
+		case "exit":
 			code, err := strconv.ParseInt(commands[1], 10, 64)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err)
 				continue
 			}
 			os.Exit(int(code))
+		case "echo":
+			str := strings.Join(commands[1:], " ")
+			fmt.Fprintln(os.Stdout, str)
+		default:
+			fmt.Fprintf(os.Stdout, "%s: command not found\n", command)
 		}
-
-		fmt.Printf("%s: command not found\n", command)
 
 	}
 
