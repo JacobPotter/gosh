@@ -149,6 +149,9 @@ func handleBuiltins(cmd builtin, args []string, executables map[string]executabl
 			return nil
 		}
 		path := args[0]
+		if strings.HasPrefix(path, "~") {
+			path = strings.Replace(path, "~", os.Getenv("HOME"), 1)
+		}
 		err := os.Chdir(path)
 		if err != nil {
 			return fmt.Errorf("cd: %s: No such file or directory", path)
