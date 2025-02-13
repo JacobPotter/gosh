@@ -6,6 +6,7 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
+	"regexp"
 	"strconv"
 	"strings"
 )
@@ -32,7 +33,11 @@ func main() {
 		}
 		command := input[:len(input)-1]
 
-		cmdSplit := strings.Split(command, " ")
+		cmdRegex := regexp.MustCompile(`([^\s']+)|'([^']*)'`)
+
+		quoteValueRegex := regexp.MustCompile(`'([^']*)'`)
+
+		cmdSplit := cmdRegex.FindAllString(command, -1)
 
 		if len(cmdSplit) == 0 {
 			continue
@@ -40,6 +45,10 @@ func main() {
 
 		cmd := cmdSplit[0]
 		args := cmdSplit[1:]
+
+		for i, arg := range args {
+			args[i] = quoteValueRegex.ReplaceAllString(arg, "$1")
+		}
 
 		e, ok := executables[cmd]
 		if !ok {
