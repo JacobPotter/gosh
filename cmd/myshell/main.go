@@ -69,8 +69,16 @@ func parseArgs(input string) []string {
 	var current strings.Builder
 	inSingleQuotes := false
 	inDoubleQuotes := false
+	escaped := false
 
 	for _, r := range input {
+
+		if escaped {
+			current.WriteRune(r)
+			escaped = false
+			continue
+		}
+
 		switch {
 		case r == '\'' && !inDoubleQuotes:
 			inSingleQuotes = !inSingleQuotes
@@ -81,9 +89,16 @@ func parseArgs(input string) []string {
 				args = append(args, current.String())
 				current.Reset()
 			}
+		case r == '\\' && !inSingleQuotes && !inDoubleQuotes:
+			escaped = true
+
 		default:
 			current.WriteRune(r)
 		}
+	}
+
+	if escaped {
+		current.WriteRune('\\')
 	}
 
 	if current.Len() > 0 {
