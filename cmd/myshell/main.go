@@ -82,14 +82,14 @@ func parseArgs(input string) []string {
 		switch {
 		case r == '\'' && !inDoubleQuotes:
 			inSingleQuotes = !inSingleQuotes
-		case r == '"' && !inSingleQuotes:
+		case r == '"' && !inSingleQuotes && !escaped:
 			inDoubleQuotes = !inDoubleQuotes
 		case (r == ' ' || r == '\t') && !inSingleQuotes && !inDoubleQuotes:
 			if current.Len() > 0 {
 				args = append(args, current.String())
 				current.Reset()
 			}
-		case r == '\\' && !inSingleQuotes && !inDoubleQuotes:
+		case r == '\\' && !inSingleQuotes:
 			escaped = true
 
 		default:
