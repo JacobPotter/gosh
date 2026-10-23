@@ -1,0 +1,147 @@
+package main
+
+import (
+	"os"
+	"sort"
+	"strings"
+)
+
+// ShellCompleter implements readline.AutoCompleter interface to provide tab completion
+// for shell built-in commands, PATH executables, and filesystem paths.
+type ShellCompleter struct {
+	executables map[string]executable
+}
+
+// newShellCompleter initializes a ShellCompleter with the known executables.
+func newShellCompleter(executables map[string]executable) *ShellCompleter {
+	return &ShellCompleter{
+		executables: executables,
+	}
+}
+
+// Do implements readline.AutoCompleter.
+func (c *ShellCompleter) Do(line []rune, pos int) (newLine [][]rune, length int) {
+	if pos < 0 {
+		pos = 0
+	}
+	if pos > len(line) {
+		pos = len(line)
+	}
+
+	sub := string(line[:pos])
+	trimmedLeft := strings.TrimLeft(sub, " \t")
+
+	// If there are no spaces in the non-whitespace prefix, we are completing the command name.
+	if !strings.ContainsAny(trimmedLeft, " \t") {
+		return c.completeCommand(trimmedLeft)
+	}
+
+	// Otherwise, we are completing command arguments / filesystem paths.
+	return c.completePath(sub)
+}
+
+// completeCommand completes built-in commands and executables found in PATH.
+func (c *ShellCompleter) completeCommand(prefix string) ([][]rune, int) {
+	var matches []string
+	for name := range c.executables {
+		if strings.HasPrefix(name, prefix) {
+			matches = append(matches, name)
+		}
+	}
+
+	if len(matches) == 0 {
+		return nil, 0
+	}
+
+	sort.Strings(matches)
+
+	var candidates [][]rune
+	prefixRunesLen := len([]rune(prefix))
+
+	for _, m := range matches {
+		suffix := m[len(prefix):] + " "
+		candidates = append(candidates, []rune(suffix))
+	}
+
+	return candidates, prefixRunesLen
+}
+
+// completePath completes filesystem paths (files and directories) for command arguments.
+func (c *ShellCompleter) completePath(sub string) ([][]rune, int) {
+	// Find the start of the current argument by searching backwards for the last unescaped space.
+	lastSpace := -1
+	for i := len(sub) - 1; i >= 0; i-- {
+		if sub[i] == ' ' || sub[i] == '\t' {
+			numBackslashes := 0
+			for j := i - 1; j >= 0 && sub[j] == '\\'; j-- {
+				numBackslashes++
+			}
+			if numBackslashes%2 == 0 {
+				lastSpace = i
+				break
+			}
+		}
+	}
+
+	argPrefix := sub
+	if lastSpace != -1 {
+		argPrefix = sub[lastSpace+1:]
+	}
+
+	var dirPart, filePart string
+	lastSlash := strings.LastIndex(argPrefix, "/")
+	if lastSlash != -1 {
+		dirPart = argPrefix[:lastSlash+1]
+		filePart = argPrefix[lastSlash+1:]
+	} else {
+		dirPart = ""
+		filePart = argPrefix
+	}
+
+	dirToRead := dirPart
+	if dirToRead == "" {
+		dirToRead = "."
+	} else if strings.HasPrefix(dirToRead, "~") {
+		if homeDir, err := os.UserHomeDir(); err == nil {
+			dirToRead = strings.Replace(dirToRead, "~", homeDir, 1)
+		}
+	}
+
+	entries, err := os.ReadDir(dirToRead)
+	if err != nil {
+		return nil, 0
+	}
+
+	var matches []string
+	includeHidden := strings.HasPrefix(filePart, ".")
+
+	for _, entry := range entries {
+		name := entry.Name()
+		if !includeHidden && strings.HasPrefix(name, ".") {
+			continue
+		}
+		if strings.HasPrefix(name, filePart) {
+			if entry.IsDir() {
+				matches = append(matches, name+"/")
+			} else {
+				matches = append(matches, name+" ")
+			}
+		}
+	}
+
+	if len(matches) == 0 {
+		return nil, 0
+	}
+
+	sort.Strings(matches)
+
+	filePartRunesLen := len([]rune(filePart))
+	var candidates [][]rune
+
+	for _, m := range matches {
+		suffix := m[len(filePart):]
+		candidates = append(candidates, []rune(suffix))
+	}
+
+	return candidates, filePartRunesLen
+}
