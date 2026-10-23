@@ -120,6 +120,13 @@ type executable struct {
 
 type builtin string
 
+type cmdInput struct {
+	command            string
+	args               []string
+	redirected         bool
+	redirectedFileName string
+}
+
 const (
 	Echo builtin = "echo"
 	Exit builtin = "exit"
@@ -128,14 +135,16 @@ const (
 	Cd   builtin = "cd"
 )
 
-func tokenizeInput(input string) []string {
+func tokenizeInput(cmdString string) cmdInput {
 	var args []string
 	var current strings.Builder
 	inSingleQuotes := false
 	inDoubleQuotes := false
 	escaped := false
 
-	for _, r := range input {
+	cmdResult := cmdInput{}
+
+	for _, r := range cmdString {
 
 		if escaped {
 			current.WriteRune(r)
@@ -150,12 +159,29 @@ func tokenizeInput(input string) []string {
 			inDoubleQuotes = !inDoubleQuotes
 		case (r == ' ' || r == '\t') && !inSingleQuotes && !inDoubleQuotes:
 			if current.Len() > 0 {
-				args = append(args, current.String())
+				if cmdResult.redirected {
+					if cmdResult.redirectedFileName == "" {
+						cmdResult.redirectedFileName = current.String()
+					} else {
+						cmdResult.redirectedFileName += " " + current.String()
+					}
+				} else {
+					args = append(args, current.String())
+				}
 				current.Reset()
 			}
 		case r == '\\' && !inSingleQuotes:
 			escaped = true
-
+		case (r == '>') && !inSingleQuotes && !inDoubleQuotes:
+			if current.Len() > 0 {
+				if current.String() == "1" {
+					current.Reset()
+				} else {
+					args = append(args, current.String())
+					current.Reset()
+				}
+			}
+			cmdResult.redirected = true
 		default:
 			current.WriteRune(r)
 		}
@@ -166,8 +192,21 @@ func tokenizeInput(input string) []string {
 	}
 
 	if current.Len() > 0 {
-		args = append(args, current.String())
+		if cmdResult.redirected {
+			if cmdResult.redirectedFileName == "" {
+				cmdResult.redirectedFileName = current.String()
+			} else {
+				cmdResult.redirectedFileName += " " + current.String()
+			}
+		} else {
+			args = append(args, current.String())
+		}
 	}
 
-	return args
+	if len(args) > 0 {
+		cmdResult.command = args[0]
+		cmdResult.args = args[1:]
+	}
+
+	return cmdResult
 }

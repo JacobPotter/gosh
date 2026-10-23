@@ -417,137 +417,182 @@ func TestHandleBuiltins_Default(t *testing.T) {
 
 func TestTokenizeInput(t *testing.T) {
 	tests := []struct {
-		name  string
-		input string
-		want  []string
+		name     string
+		cmdInput string
+		want     cmdInput
 	}{
 		{
-			name:  "empty input",
-			input: "",
-			want:  nil,
+			name:     "empty input",
+			cmdInput: "",
+			want:     cmdInput{},
 		},
 		{
-			name:  "single word",
-			input: "ls",
-			want:  []string{"ls"},
+			name:     "single word",
+			cmdInput: "ls",
+			want:     cmdInput{command: "ls", args: []string{}},
 		},
 		{
-			name:  "multiple words separated by spaces",
-			input: "ls -la /tmp",
-			want:  []string{"ls", "-la", "/tmp"},
+			name:     "multiple words separated by spaces",
+			cmdInput: "ls -la /tmp",
+			want:     cmdInput{command: "ls", args: []string{"-la", "/tmp"}},
 		},
 		{
-			name:  "multiple spaces between words",
-			input: "ls   -la   /tmp",
-			want:  []string{"ls", "-la", "/tmp"},
+			name:     "multiple spaces between words",
+			cmdInput: "ls   -la   /tmp",
+			want:     cmdInput{command: "ls", args: []string{"-la", "/tmp"}},
 		},
 		{
-			name:  "tabs as delimiters",
-			input: "ls\t-la\t/tmp",
-			want:  []string{"ls", "-la", "/tmp"},
+			name:     "tabs as delimiters",
+			cmdInput: "ls\t-la\t/tmp",
+			want:     cmdInput{command: "ls", args: []string{"-la", "/tmp"}},
 		},
 		{
-			name:  "mixed spaces and tabs",
-			input: "ls \t -la  \t /tmp",
-			want:  []string{"ls", "-la", "/tmp"},
+			name:     "mixed spaces and tabs",
+			cmdInput: "ls \t -la  \t /tmp",
+			want:     cmdInput{command: "ls", args: []string{"-la", "/tmp"}},
 		},
 		{
-			name:  "leading and trailing whitespace",
-			input: "  ls -la  ",
-			want:  []string{"ls", "-la"},
+			name:     "leading and trailing whitespace",
+			cmdInput: "  ls -la  ",
+			want:     cmdInput{command: "ls", args: []string{"-la"}},
 		},
 		{
-			name:  "single quoted string with spaces",
-			input: "echo 'hello world'",
-			want:  []string{"echo", "hello world"},
+			name:     "single quoted string with spaces",
+			cmdInput: "echo 'hello world'",
+			want:     cmdInput{command: "echo", args: []string{"hello world"}},
 		},
 		{
-			name:  "double quoted string with spaces",
-			input: `echo "hello world"`,
-			want:  []string{"echo", "hello world"},
+			name:     "double quoted string with spaces",
+			cmdInput: `echo "hello world"`,
+			want:     cmdInput{command: "echo", args: []string{"hello world"}},
 		},
 		{
-			name:  "single quotes preserve backslashes",
-			input: `echo 'hello\nworld'`,
-			want:  []string{"echo", "hello\\nworld"},
+			name:     "single quotes preserve backslashes",
+			cmdInput: `echo 'hello\nworld'`,
+			want:     cmdInput{command: "echo", args: []string{"hello\\nworld"}},
 		},
 		{
-			name:  "escaped space outside quotes",
-			input: `echo hello\ world`,
-			want:  []string{"echo", "hello world"},
+			name:     "escaped space outside quotes",
+			cmdInput: `echo hello\ world`,
+			want:     cmdInput{command: "echo", args: []string{"hello world"}},
 		},
 		{
-			name:  "escaped quote outside quotes",
-			input: `echo "hello\"world"`,
-			want:  []string{"echo", `hello"world`},
+			name:     "escaped quote outside quotes",
+			cmdInput: `echo "hello\"world"`,
+			want:     cmdInput{command: "echo", args: []string{`hello"world`}},
 		},
 		{
-			name:  "trailing backslash",
-			input: `echo hello\`,
-			want:  []string{"echo", "hello\\"},
+			name:     "trailing backslash",
+			cmdInput: `echo hello\`,
+			want:     cmdInput{command: "echo", args: []string{"hello\\"}},
 		},
 		{
-			name:  "backslash in single quotes is literal",
-			input: `echo 'hello\\world'`,
-			want:  []string{"echo", "hello\\\\world"},
+			name:     "backslash in single quotes is literal",
+			cmdInput: `echo 'hello\\world'`,
+			want:     cmdInput{command: "echo", args: []string{"hello\\\\world"}},
 		},
 		{
-			name:  "double quotes inside single quotes",
-			input: `echo '"hello"'`,
-			want:  []string{"echo", `"hello"`},
+			name:     "double quotes inside single quotes",
+			cmdInput: `echo '"hello"'`,
+			want:     cmdInput{command: "echo", args: []string{`"hello"`}},
 		},
 		{
-			name:  "single quotes inside double quotes",
-			input: `echo "'hello'"`,
-			want:  []string{"echo", `'hello'`},
+			name:     "single quotes inside double quotes",
+			cmdInput: `echo "'hello'"`,
+			want:     cmdInput{command: "echo", args: []string{`'hello'`}},
 		},
 		{
-			name:  "multiple quoted arguments",
-			input: `echo "hello" 'world' foo`,
-			want:  []string{"echo", "hello", "world", "foo"},
+			name:     "multiple quoted arguments",
+			cmdInput: `echo "hello" 'world' foo`,
+			want:     cmdInput{command: "echo", args: []string{"hello", "world", "foo"}},
 		},
 		{
-			name:  "only whitespace",
-			input: "   \t  ",
-			want:  nil,
+			name:     "only whitespace",
+			cmdInput: "   \t  ",
+			want:     cmdInput{},
 		},
 		{
-			name:  "empty single quotes",
-			input: `echo ''`,
-			want:  []string{"echo"},
+			name:     "empty single quotes",
+			cmdInput: `echo ''`,
+			want:     cmdInput{command: "echo", args: []string{}},
 		},
 		{
-			name:  "empty double quotes",
-			input: `echo ""`,
-			want:  []string{"echo"},
+			name:     "empty double quotes",
+			cmdInput: `echo ""`,
+			want:     cmdInput{command: "echo", args: []string{}},
 		},
 		{
-			name:  "unbalanced single quote",
-			input: `echo 'hello`,
-			want:  []string{"echo", "hello"},
+			name:     "unbalanced single quote",
+			cmdInput: `echo 'hello`,
+			want:     cmdInput{command: "echo", args: []string{"hello"}},
 		},
 		{
-			name:  "unbalanced double quote",
-			input: `echo "hello`,
-			want:  []string{"echo", "hello"},
+			name:     "unbalanced double quote",
+			cmdInput: `echo "hello`,
+			want:     cmdInput{command: "echo", args: []string{"hello"}},
 		},
 		{
-			name:  "escaped backslash",
-			input: `echo hello\\world`,
-			want:  []string{"echo", "hello\\world"},
+			name:     "escaped backslash",
+			cmdInput: `echo hello\\world`,
+			want:     cmdInput{command: "echo", args: []string{"hello\\world"}},
 		},
 		{
-			name:  "complex command with mixed quoting",
-			input: `grep -r "error" '/var/log/syslog' --color=auto`,
-			want:  []string{"grep", "-r", "error", "/var/log/syslog", "--color=auto"},
+			name:     "complex command with mixed quoting",
+			cmdInput: `grep -r "error" '/var/log/syslog' --color=auto`,
+			want:     cmdInput{command: "grep", args: []string{"-r", "error", "/var/log/syslog", "--color=auto"}},
+		},
+		{
+			name:     "redirect output with space",
+			cmdInput: "echo hello > output.txt",
+			want:     cmdInput{command: "echo", args: []string{"hello"}, redirected: true, redirectedFileName: "output.txt"},
+		},
+		{
+			name:     "redirect output without space",
+			cmdInput: "ls>output.txt",
+			want:     cmdInput{command: "ls", args: []string{}, redirected: true, redirectedFileName: "output.txt"},
+		},
+		{
+			name:     "redirect character inside single quotes",
+			cmdInput: "echo 'hello > world'",
+			want:     cmdInput{command: "echo", args: []string{"hello > world"}, redirected: false, redirectedFileName: ""},
+		},
+		{
+			name:     "redirect character inside double quotes",
+			cmdInput: `echo "hello > world"`,
+			want:     cmdInput{command: "echo", args: []string{"hello > world"}, redirected: false, redirectedFileName: ""},
+		},
+		{
+			name:     "redirect stdout with 1> and space",
+			cmdInput: "echo hello 1> output.txt",
+			want:     cmdInput{command: "echo", args: []string{"hello"}, redirected: true, redirectedFileName: "output.txt"},
+		},
+		{
+			name:     "redirect stdout with 1> without space",
+			cmdInput: "ls 1>output.txt",
+			want:     cmdInput{command: "ls", args: []string{}, redirected: true, redirectedFileName: "output.txt"},
+		},
+		{
+			name:     "redirect stdout with 1> attached to command without space",
+			cmdInput: "ls1>output.txt",
+			want:     cmdInput{command: "ls1", args: []string{}, redirected: true, redirectedFileName: "output.txt"},
+		},
+		{
+			name:     "redirect with literal 1 arg followed by >",
+			cmdInput: "echo 1 > output.txt",
+			want:     cmdInput{command: "echo", args: []string{"1"}, redirected: true, redirectedFileName: "output.txt"},
+		},
+		{
+			name:     "1> inside single quotes",
+			cmdInput: "echo 'hello 1> world'",
+			want:     cmdInput{command: "echo", args: []string{"hello 1> world"}, redirected: false, redirectedFileName: ""},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := tokenizeInput(tt.input)
+			got := tokenizeInput(tt.cmdInput)
 			if !reflect.DeepEqual(got, tt.want) {
-				t.Errorf("tokenizeInput(%q) = %v, want %v", tt.input, got, tt.want)
+				t.Errorf("tokenizeInput(%q) = %+v, want %+v", tt.cmdInput, got, tt.want)
 			}
 		})
 	}
