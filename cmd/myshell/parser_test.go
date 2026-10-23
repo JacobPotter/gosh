@@ -211,6 +211,86 @@ func TestTokenizeInput(t *testing.T) {
 			cmdInput: `echo "2> error.txt"`,
 			want:     cmdInput{command: "echo", args: []string{"2> error.txt"}, redirectedStderr: false, redirectedFileName: ""},
 		},
+		{
+			name:     "redirect append stdout with space",
+			cmdInput: "echo hello >> output.txt",
+			want:     cmdInput{command: "echo", args: []string{"hello"}, redirectedStdout: true, redirectAppend: true, redirectedFileName: "output.txt"},
+		},
+		{
+			name:     "redirect append stdout without space",
+			cmdInput: "ls>>output.txt",
+			want:     cmdInput{command: "ls", args: []string{}, redirectedStdout: true, redirectAppend: true, redirectedFileName: "output.txt"},
+		},
+		{
+			name:     "redirect append character inside single quotes",
+			cmdInput: "echo 'hello >> world'",
+			want:     cmdInput{command: "echo", args: []string{"hello >> world"}, redirectedStdout: false, redirectAppend: false, redirectedFileName: ""},
+		},
+		{
+			name:     "redirect append character inside double quotes",
+			cmdInput: `echo "hello >> world"`,
+			want:     cmdInput{command: "echo", args: []string{"hello >> world"}, redirectedStdout: false, redirectAppend: false, redirectedFileName: ""},
+		},
+		{
+			name:     "redirect append stdout with 1>> and space",
+			cmdInput: "echo hello 1>> output.txt",
+			want:     cmdInput{command: "echo", args: []string{"hello"}, redirectedStdout: true, redirectAppend: true, redirectedFileName: "output.txt"},
+		},
+		{
+			name:     "redirect append stdout with 1>> without space",
+			cmdInput: "ls 1>>output.txt",
+			want:     cmdInput{command: "ls", args: []string{}, redirectedStdout: true, redirectAppend: true, redirectedFileName: "output.txt"},
+		},
+		{
+			name:     "redirect append stdout with 1>> attached to command without space",
+			cmdInput: "ls1>>output.txt",
+			want:     cmdInput{command: "ls1", args: []string{}, redirectedStdout: true, redirectAppend: true, redirectedFileName: "output.txt"},
+		},
+		{
+			name:     "redirect append with literal 1 arg followed by >>",
+			cmdInput: "echo 1 >> output.txt",
+			want:     cmdInput{command: "echo", args: []string{"1"}, redirectedStdout: true, redirectAppend: true, redirectedFileName: "output.txt"},
+		},
+		{
+			name:     "1>> inside single quotes",
+			cmdInput: "echo 'hello 1>> world'",
+			want:     cmdInput{command: "echo", args: []string{"hello 1>> world"}, redirectedStdout: false, redirectAppend: false, redirectedFileName: ""},
+		},
+		{
+			name:     "redirect append stderr with 2>> and space",
+			cmdInput: "echo hello 2>> error.txt",
+			want:     cmdInput{command: "echo", args: []string{"hello"}, redirectedStderr: true, redirectAppend: true, redirectedFileName: "error.txt"},
+		},
+		{
+			name:     "redirect append stderr with 2>> without space",
+			cmdInput: "ls 2>>error.txt",
+			want:     cmdInput{command: "ls", args: []string{}, redirectedStderr: true, redirectAppend: true, redirectedFileName: "error.txt"},
+		},
+		{
+			name:     "redirect append stderr with 2>> without space after argument",
+			cmdInput: "cat missing 2>>error.txt",
+			want:     cmdInput{command: "cat", args: []string{"missing"}, redirectedStderr: true, redirectAppend: true, redirectedFileName: "error.txt"},
+		},
+		{
+			name:     "redirect append stdout with 2>> attached to command without space",
+			cmdInput: "ls2>>error.txt",
+			want:     cmdInput{command: "ls2", args: []string{}, redirectedStdout: true, redirectAppend: true, redirectedFileName: "error.txt"},
+		},
+		{
+			name:     "redirect append with literal 2 arg followed by >>",
+			cmdInput: "echo 2 >> output.txt",
+			want:     cmdInput{command: "echo", args: []string{"2"}, redirectedStdout: true, redirectAppend: true, redirectedFileName: "output.txt"},
+		},
+		{
+			name:     "2>> inside single quotes",
+			cmdInput: "echo 'hello 2>> world'",
+			want:     cmdInput{command: "echo", args: []string{"hello 2>> world"}, redirectedStderr: false, redirectAppend: false, redirectedFileName: ""},
+		},
+		{
+			name:     "2>> inside double quotes",
+			cmdInput: `echo "2>> error.txt"`,
+			want:     cmdInput{command: "echo", args: []string{"2>> error.txt"}, redirectedStderr: false, redirectAppend: false, redirectedFileName: ""},
+		},
 	}
 
 	for _, tt := range tests {

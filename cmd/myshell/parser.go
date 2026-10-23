@@ -13,7 +13,7 @@ type cmdInput struct {
 }
 
 // tokenizeInput parses a raw shell command line string into a structured cmdInput.
-// It handles single quotes, double quotes, escape sequences, and stdout/stderr redirection operators (>, 1>, 2>).
+// It handles single quotes, double quotes, escape sequences, and stdout/stderr redirection operators (>, 1>, 2>, >>, 1>>, 2>>).
 func tokenizeInput(cmdString string) cmdInput {
 	var args []string
 	var current strings.Builder
@@ -22,8 +22,11 @@ func tokenizeInput(cmdString string) cmdInput {
 	escaped := false
 
 	var result cmdInput
+	runes := []rune(cmdString)
 
-	for _, r := range cmdString {
+	for i := 0; i < len(runes); i++ {
+		r := runes[i]
+
 		if escaped {
 			current.WriteRune(r)
 			escaped = false
@@ -51,6 +54,12 @@ func tokenizeInput(cmdString string) cmdInput {
 		case r == '\\' && !inSingleQuotes:
 			escaped = true
 		case r == '>' && !inSingleQuotes && !inDoubleQuotes:
+			appendRedirect := i+1 < len(runes) && runes[i+1] == '>'
+			if appendRedirect {
+				result.redirectAppend = true
+				i++
+			}
+
 			if current.Len() > 0 {
 				switch current.String() {
 				case "2":
