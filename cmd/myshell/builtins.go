@@ -23,6 +23,8 @@ const (
 	Pwd builtin = "pwd"
 	// Cd changes the shell's current working directory.
 	Cd builtin = "cd"
+	// Jobs lists the currently running jobs.
+	Jobs builtin = "jobs"
 )
 
 // handleBuiltins routes execution of a builtin command to its specialized handler.
@@ -42,9 +44,15 @@ func handleBuiltins(cmd builtin, args []string, executables map[string]executabl
 		return executePwd(outputWriter)
 	case Cd:
 		return executeCd(args)
+	case Jobs:
+		return executeJobs(outputWriter)
 	default:
 		return nil
 	}
+}
+
+func executeJobs(_ io.Writer) error {
+	return nil
 }
 
 // executeEcho writes the supplied arguments joined by spaces followed by a newline to outputWriter.
