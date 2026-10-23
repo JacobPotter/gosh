@@ -31,45 +31,54 @@ func main() {
 		}
 		command := input[:len(input)-1]
 
-		tokenizedCommand := tokenizeInput(command)
+		c := tokenizeInput(command)
 
-		if tokenizedCommand.command == "" {
+		if c.command == "" {
 			continue
 		}
 
-		cmd := tokenizedCommand.command
-		args := tokenizedCommand.args
+		cmd := c.command
+		args := c.args
 
 		e, ok := executables[cmd]
 		if !ok {
 			fmt.Fprintf(os.Stderr, "%s: not found\n", cmd)
 			continue
 		}
-		var outputWriter io.Writer
-		if !tokenizedCommand.redirected {
-			outputWriter = os.Stdout
-		} else {
-			outputWriter, err = os.Create(tokenizedCommand.redirectedFileName)
+		stdoutWriter := io.Writer(os.Stdout)
+		stderrWriter := io.Writer(os.Stderr)
+		var redirectFile *os.File
+
+		if c.redirectedStdout || c.redirectedStderr {
+			redirectFile, err = os.Create(c.redirectedFileName)
 			if err != nil {
-				fmt.Fprintf(os.Stderr, "Error from %s: %s\n", e.path, err.Error())
+				fmt.Fprintf(os.Stderr, "Error creating file %s: %s\n", c.redirectedFileName, err.Error())
 				continue
 			}
+			if c.redirectedStdout {
+				stdoutWriter = redirectFile
+			}
+			if c.redirectedStderr {
+				stderrWriter = redirectFile
+			}
 		}
+
 		if e.builtin {
-			err = handleBuiltins(builtin(cmd), args, executables, outputWriter)
+			err = handleBuiltins(builtin(cmd), args, executables, stdoutWriter)
 			if err != nil {
-				fmt.Fprintln(os.Stderr, err.Error())
-				continue
+				fmt.Fprintln(stderrWriter, err.Error())
 			}
 		} else {
 			cmdExec := exec.Command(cmd, args...)
-			cmdExec.Stdout = outputWriter
-			cmdExec.Stderr = os.Stderr
 
-			err = cmdExec.Run()
-			if err != nil {
-				continue
-			}
+			cmdExec.Stdout = stdoutWriter
+			cmdExec.Stderr = stderrWriter
+
+			_ = cmdExec.Run()
+		}
+
+		if redirectFile != nil {
+			redirectFile.Close()
 		}
 
 	}

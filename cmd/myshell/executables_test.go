@@ -415,6 +415,100 @@ func TestHandleBuiltins_Default(t *testing.T) {
 	}
 }
 
+func TestHandleBuiltins_NilWriter(t *testing.T) {
+	out := captureStdout(t, func() {
+		err := handleBuiltins(Echo, []string{"hello", "world"}, nil, nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+	if out != "hello world\n" {
+		t.Errorf("got %q, want %q", out, "hello world\n")
+	}
+
+	out = captureStdout(t, func() {
+		execs := map[string]executable{
+			"echo": {builtin: true},
+		}
+		err := handleBuiltins(Type, []string{"echo"}, execs, nil)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+	if out != "echo is a shell builtin\n" {
+		t.Errorf("got %q, want %q", out, "echo is a shell builtin\n")
+	}
+}
+
+func TestHandleBuiltins_StreamRouting(t *testing.T) {
+	t.Run("Echo writes to custom outputWriter", func(t *testing.T) {
+		var buf bytes.Buffer
+		err := handleBuiltins(Echo, []string{"testing", "redirection"}, nil, &buf)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if buf.String() != "testing redirection\n" {
+			t.Errorf("got %q, want %q", buf.String(), "testing redirection\n")
+		}
+	})
+
+	t.Run("Type writes to custom outputWriter on success", func(t *testing.T) {
+		var buf bytes.Buffer
+		execs := map[string]executable{
+			"mycmd": {builtin: false, path: "/usr/bin"},
+		}
+		err := handleBuiltins(Type, []string{"mycmd"}, execs, &buf)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if buf.String() != "mycmd is /usr/bin/mycmd\n" {
+			t.Errorf("got %q, want %q", buf.String(), "mycmd is /usr/bin/mycmd\n")
+		}
+	})
+
+	t.Run("Type does not write to outputWriter on error", func(t *testing.T) {
+		var buf bytes.Buffer
+		execs := map[string]executable{}
+		err := handleBuiltins(Type, []string{"unknowncmd"}, execs, &buf)
+		if err == nil {
+			t.Fatalf("expected error, got nil")
+		}
+		if err.Error() != "unknowncmd: not found" {
+			t.Errorf("error = %q, want %q", err.Error(), "unknowncmd: not found")
+		}
+		if buf.Len() > 0 {
+			t.Errorf("expected empty buffer on error, got %q", buf.String())
+		}
+	})
+
+	t.Run("Pwd writes working directory to custom outputWriter", func(t *testing.T) {
+		var buf bytes.Buffer
+		wd, err := os.Getwd()
+		if err != nil {
+			t.Fatalf("failed to get wd: %v", err)
+		}
+		err = handleBuiltins(Pwd, []string{}, nil, &buf)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if buf.String() != wd+"\n" {
+			t.Errorf("got %q, want %q", buf.String(), wd+"\n")
+		}
+	})
+
+	t.Run("Cd does not write to outputWriter on error", func(t *testing.T) {
+		var buf bytes.Buffer
+		nonExistent := filepath.Join(t.TempDir(), "nonexistent")
+		err := handleBuiltins(Cd, []string{nonExistent}, nil, &buf)
+		if err == nil {
+			t.Fatalf("expected error, got nil")
+		}
+		if buf.Len() > 0 {
+			t.Errorf("expected empty buffer on error, got %q", buf.String())
+		}
+	})
+}
+
 func TestTokenizeInput(t *testing.T) {
 	tests := []struct {
 		name     string
@@ -544,47 +638,82 @@ func TestTokenizeInput(t *testing.T) {
 		{
 			name:     "redirect output with space",
 			cmdInput: "echo hello > output.txt",
-			want:     cmdInput{command: "echo", args: []string{"hello"}, redirected: true, redirectedFileName: "output.txt"},
+			want:     cmdInput{command: "echo", args: []string{"hello"}, redirectedStdout: true, redirectedFileName: "output.txt"},
 		},
 		{
 			name:     "redirect output without space",
 			cmdInput: "ls>output.txt",
-			want:     cmdInput{command: "ls", args: []string{}, redirected: true, redirectedFileName: "output.txt"},
+			want:     cmdInput{command: "ls", args: []string{}, redirectedStdout: true, redirectedFileName: "output.txt"},
 		},
 		{
 			name:     "redirect character inside single quotes",
 			cmdInput: "echo 'hello > world'",
-			want:     cmdInput{command: "echo", args: []string{"hello > world"}, redirected: false, redirectedFileName: ""},
+			want:     cmdInput{command: "echo", args: []string{"hello > world"}, redirectedStdout: false, redirectedFileName: ""},
 		},
 		{
 			name:     "redirect character inside double quotes",
 			cmdInput: `echo "hello > world"`,
-			want:     cmdInput{command: "echo", args: []string{"hello > world"}, redirected: false, redirectedFileName: ""},
+			want:     cmdInput{command: "echo", args: []string{"hello > world"}, redirectedStdout: false, redirectedFileName: ""},
 		},
 		{
 			name:     "redirect stdout with 1> and space",
 			cmdInput: "echo hello 1> output.txt",
-			want:     cmdInput{command: "echo", args: []string{"hello"}, redirected: true, redirectedFileName: "output.txt"},
+			want:     cmdInput{command: "echo", args: []string{"hello"}, redirectedStdout: true, redirectedFileName: "output.txt"},
 		},
 		{
 			name:     "redirect stdout with 1> without space",
 			cmdInput: "ls 1>output.txt",
-			want:     cmdInput{command: "ls", args: []string{}, redirected: true, redirectedFileName: "output.txt"},
+			want:     cmdInput{command: "ls", args: []string{}, redirectedStdout: true, redirectedFileName: "output.txt"},
 		},
 		{
 			name:     "redirect stdout with 1> attached to command without space",
 			cmdInput: "ls1>output.txt",
-			want:     cmdInput{command: "ls1", args: []string{}, redirected: true, redirectedFileName: "output.txt"},
+			want:     cmdInput{command: "ls1", args: []string{}, redirectedStdout: true, redirectedFileName: "output.txt"},
 		},
 		{
 			name:     "redirect with literal 1 arg followed by >",
 			cmdInput: "echo 1 > output.txt",
-			want:     cmdInput{command: "echo", args: []string{"1"}, redirected: true, redirectedFileName: "output.txt"},
+			want:     cmdInput{command: "echo", args: []string{"1"}, redirectedStdout: true, redirectedFileName: "output.txt"},
 		},
 		{
 			name:     "1> inside single quotes",
 			cmdInput: "echo 'hello 1> world'",
-			want:     cmdInput{command: "echo", args: []string{"hello 1> world"}, redirected: false, redirectedFileName: ""},
+			want:     cmdInput{command: "echo", args: []string{"hello 1> world"}, redirectedStdout: false, redirectedFileName: ""},
+		},
+		{
+			name:     "redirect stderr with 2> and space",
+			cmdInput: "echo hello 2> error.txt",
+			want:     cmdInput{command: "echo", args: []string{"hello"}, redirectedStderr: true, redirectedFileName: "error.txt"},
+		},
+		{
+			name:     "redirect stderr with 2> without space",
+			cmdInput: "ls 2>error.txt",
+			want:     cmdInput{command: "ls", args: []string{}, redirectedStderr: true, redirectedFileName: "error.txt"},
+		},
+		{
+			name:     "redirect stderr with 2> without space after argument",
+			cmdInput: "cat missing 2>error.txt",
+			want:     cmdInput{command: "cat", args: []string{"missing"}, redirectedStderr: true, redirectedFileName: "error.txt"},
+		},
+		{
+			name:     "redirect stdout with 2> attached to command without space",
+			cmdInput: "ls2>error.txt",
+			want:     cmdInput{command: "ls2", args: []string{}, redirectedStdout: true, redirectedFileName: "error.txt"},
+		},
+		{
+			name:     "redirect with literal 2 arg followed by >",
+			cmdInput: "echo 2 > output.txt",
+			want:     cmdInput{command: "echo", args: []string{"2"}, redirectedStdout: true, redirectedFileName: "output.txt"},
+		},
+		{
+			name:     "2> inside single quotes",
+			cmdInput: "echo 'hello 2> world'",
+			want:     cmdInput{command: "echo", args: []string{"hello 2> world"}, redirectedStderr: false, redirectedFileName: ""},
+		},
+		{
+			name:     "2> inside double quotes",
+			cmdInput: `echo "2> error.txt"`,
+			want:     cmdInput{command: "echo", args: []string{"2> error.txt"}, redirectedStderr: false, redirectedFileName: ""},
 		},
 	}
 

@@ -55,6 +55,9 @@ func findExecutables(paths []string) map[string]executable {
 }
 
 func handleBuiltins(cmd builtin, args []string, executables map[string]executable, outputWriter io.Writer) error {
+	if outputWriter == nil {
+		outputWriter = os.Stdout
+	}
 	switch cmd {
 	case Exit:
 		if len(args) == 0 {
@@ -123,7 +126,8 @@ type builtin string
 type cmdInput struct {
 	command            string
 	args               []string
-	redirected         bool
+	redirectedStdout   bool
+	redirectedStderr   bool
 	redirectedFileName string
 }
 
@@ -159,7 +163,7 @@ func tokenizeInput(cmdString string) cmdInput {
 			inDoubleQuotes = !inDoubleQuotes
 		case (r == ' ' || r == '\t') && !inSingleQuotes && !inDoubleQuotes:
 			if current.Len() > 0 {
-				if cmdResult.redirected {
+				if cmdResult.redirectedStdout || cmdResult.redirectedStderr {
 					if cmdResult.redirectedFileName == "" {
 						cmdResult.redirectedFileName = current.String()
 					} else {
@@ -174,14 +178,24 @@ func tokenizeInput(cmdString string) cmdInput {
 			escaped = true
 		case (r == '>') && !inSingleQuotes && !inDoubleQuotes:
 			if current.Len() > 0 {
-				if current.String() == "1" {
+				if current.String() == "2" {
 					current.Reset()
+					cmdResult.redirectedStderr = true
+					cmdResult.redirectedStdout = false
+				} else if current.String() == "1" {
+					current.Reset()
+					cmdResult.redirectedStdout = true
+					cmdResult.redirectedStderr = false
 				} else {
 					args = append(args, current.String())
 					current.Reset()
+					cmdResult.redirectedStdout = true
+					cmdResult.redirectedStderr = false
 				}
+			} else {
+				cmdResult.redirectedStdout = true
+				cmdResult.redirectedStderr = false
 			}
-			cmdResult.redirected = true
 		default:
 			current.WriteRune(r)
 		}
@@ -192,7 +206,7 @@ func tokenizeInput(cmdString string) cmdInput {
 	}
 
 	if current.Len() > 0 {
-		if cmdResult.redirected {
+		if cmdResult.redirectedStdout || cmdResult.redirectedStderr {
 			if cmdResult.redirectedFileName == "" {
 				cmdResult.redirectedFileName = current.String()
 			} else {
