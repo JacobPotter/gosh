@@ -1,6 +1,7 @@
 package main
 
 import (
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -13,6 +14,9 @@ import (
 type ShellCompleter struct {
 	executables map[string]executable
 	output      io.Writer
+	lastLine    string
+	lastPos     int
+	tabCount    int
 }
 
 // newShellCompleter initializes a ShellCompleter with the known executables.
@@ -27,10 +31,43 @@ func newShellCompleter(executables map[string]executable, output io.Writer) *She
 	}
 }
 
+func (c *ShellCompleter) resetTabState() {
+	if c != nil {
+		c.lastLine = ""
+		c.lastPos = 0
+		c.tabCount = 0
+	}
+}
+
 func (c *ShellCompleter) ringBell() {
 	if c != nil && c.output != nil {
 		_, _ = c.output.Write([]byte("\x07"))
 	}
+}
+
+// longestCommonPrefix finds the shared prefix among multiple string candidates.
+func longestCommonPrefix(matches []string) string {
+	if len(matches) == 0 {
+		return ""
+	}
+	if len(matches) == 1 {
+		return matches[0]
+	}
+	first := []rune(matches[0])
+	maxLen := len(first)
+	for _, m := range matches[1:] {
+		r := []rune(m)
+		if len(r) < maxLen {
+			maxLen = len(r)
+		}
+		for i := 0; i < maxLen; i++ {
+			if first[i] != r[i] {
+				maxLen = i
+				break
+			}
+		}
+	}
+	return string(first[:maxLen])
 }
 
 // Do implements readline.AutoCompleter.
@@ -42,22 +79,30 @@ func (c *ShellCompleter) Do(line []rune, pos int) (newLine [][]rune, length int)
 		pos = len(line)
 	}
 
+	currentLine := string(line)
+	if currentLine != c.lastLine || pos != c.lastPos {
+		c.lastLine = currentLine
+		c.lastPos = pos
+		c.tabCount = 0
+	}
+
 	sub := string(line[:pos])
 	trimmedLeft := strings.TrimLeft(sub, " \t")
 
 	// If there are no spaces in the non-whitespace prefix, we are completing the command name.
 	if !strings.ContainsAny(trimmedLeft, " \t") {
-		return c.completeCommand(trimmedLeft)
+		return c.completeCommand(trimmedLeft, line, pos)
 	}
 
 	// Otherwise, we are completing command arguments / filesystem paths.
-	return c.completePath(sub)
+	return c.completePath(sub, line, pos)
 }
 
 // completeCommand completes built-in commands and executables found in PATH.
-func (c *ShellCompleter) completeCommand(prefix string) ([][]rune, int) {
+func (c *ShellCompleter) completeCommand(prefix string, line []rune, pos int) ([][]rune, int) {
 	if prefix == "" {
 		c.ringBell()
+		c.tabCount = 0
 		return nil, 0
 	}
 
@@ -70,24 +115,38 @@ func (c *ShellCompleter) completeCommand(prefix string) ([][]rune, int) {
 
 	if len(matches) == 0 {
 		c.ringBell()
+		c.tabCount = 0
 		return nil, 0
 	}
 
 	sort.Strings(matches)
 
-	var candidates [][]rune
-	prefixRunesLen := len([]rune(prefix))
-
-	for _, m := range matches {
-		suffix := strings.TrimPrefix(m, prefix) + " "
-		candidates = append(candidates, []rune(suffix))
+	if len(matches) == 1 {
+		c.tabCount = 0
+		suffix := strings.TrimPrefix(matches[0], prefix) + " "
+		return [][]rune{[]rune(suffix)}, len([]rune(prefix))
 	}
 
-	return candidates, prefixRunesLen
+	lcp := longestCommonPrefix(matches)
+	if len([]rune(lcp)) > len([]rune(prefix)) {
+		c.tabCount = 0
+		suffix := strings.TrimPrefix(lcp, prefix)
+		return [][]rune{[]rune(suffix)}, len([]rune(prefix))
+	}
+
+	if c.tabCount == 0 {
+		c.ringBell()
+		c.tabCount = 1
+		return nil, 0
+	}
+
+	_, _ = fmt.Fprintf(c.output, "\n%s\n$ %s", strings.Join(matches, "  "), string(line[:pos]))
+	c.tabCount = 0
+	return nil, 0
 }
 
 // completePath completes filesystem paths (files and directories) for command arguments.
-func (c *ShellCompleter) completePath(sub string) ([][]rune, int) {
+func (c *ShellCompleter) completePath(sub string, line []rune, pos int) ([][]rune, int) {
 	// Find the start of the current argument by searching backwards for the last unescaped space.
 	lastSpace := -1
 	for i := len(sub) - 1; i >= 0; i-- {
@@ -111,8 +170,10 @@ func (c *ShellCompleter) completePath(sub string) ([][]rune, int) {
 	if argPrefix == "~" {
 		if _, err := os.UserHomeDir(); err != nil {
 			c.ringBell()
+			c.tabCount = 0
 			return nil, 0
 		}
+		c.tabCount = 0
 		return [][]rune{[]rune("/")}, len([]rune("~"))
 	}
 
@@ -130,50 +191,85 @@ func (c *ShellCompleter) completePath(sub string) ([][]rune, int) {
 	dirToRead, err := resolveDir(unescapedDir)
 	if err != nil {
 		c.ringBell()
+		c.tabCount = 0
 		return nil, 0
 	}
 
 	entries, err := os.ReadDir(dirToRead)
 	if err != nil {
 		c.ringBell()
+		c.tabCount = 0
 		return nil, 0
 	}
 
 	unescapedFilePart := unescapeArg(filePart)
 	includeHidden := strings.HasPrefix(unescapedFilePart, ".")
 
-	var matches []string
+	type matchItem struct {
+		name        string
+		escapedName string
+		isDir       bool
+	}
+	var matches []matchItem
 	for _, entry := range entries {
 		name := entry.Name()
 		if !includeHidden && strings.HasPrefix(name, ".") {
 			continue
 		}
 		if strings.HasPrefix(name, unescapedFilePart) {
-			escaped := escapePath(name)
-			if entry.IsDir() {
-				matches = append(matches, escaped+"/")
-			} else {
-				matches = append(matches, escaped+" ")
-			}
+			matches = append(matches, matchItem{
+				name:        name,
+				escapedName: escapePath(name),
+				isDir:       entry.IsDir(),
+			})
 		}
 	}
 
 	if len(matches) == 0 {
 		c.ringBell()
+		c.tabCount = 0
 		return nil, 0
 	}
 
-	sort.Strings(matches)
+	sort.Slice(matches, func(i, j int) bool {
+		return matches[i].name < matches[j].name
+	})
 
-	filePartRunesLen := len([]rune(filePart))
-	var candidates [][]rune
-
-	for _, m := range matches {
-		suffix := strings.TrimPrefix(m, filePart)
-		candidates = append(candidates, []rune(suffix))
+	if len(matches) == 1 {
+		c.tabCount = 0
+		m := matches[0]
+		suffix := strings.TrimPrefix(m.escapedName, filePart)
+		if m.isDir {
+			suffix += "/"
+		} else {
+			suffix += " "
+		}
+		return [][]rune{[]rune(suffix)}, len([]rune(filePart))
 	}
 
-	return candidates, filePartRunesLen
+	var matchNames []string
+	var escapedNames []string
+	for _, m := range matches {
+		matchNames = append(matchNames, m.name)
+		escapedNames = append(escapedNames, m.escapedName)
+	}
+
+	lcp := longestCommonPrefix(escapedNames)
+	if len([]rune(lcp)) > len([]rune(filePart)) {
+		c.tabCount = 0
+		suffix := strings.TrimPrefix(lcp, filePart)
+		return [][]rune{[]rune(suffix)}, len([]rune(filePart))
+	}
+
+	if c.tabCount == 0 {
+		c.ringBell()
+		c.tabCount = 1
+		return nil, 0
+	}
+
+	_, _ = fmt.Fprintf(c.output, "\n%s\n$ %s", strings.Join(matchNames, "  "), string(line[:pos]))
+	c.tabCount = 0
+	return nil, 0
 }
 
 func resolveDir(dirPart string) (string, error) {

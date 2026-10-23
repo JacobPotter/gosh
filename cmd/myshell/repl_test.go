@@ -107,15 +107,30 @@ func TestShellCompleter_CompleteCommand(t *testing.T) {
 	})
 
 	t.Run("Complete with multiple matches", func(t *testing.T) {
-		candidates, length := completer.Do([]rune("e"), 1)
-		if length != 1 {
-			t.Fatalf("expected length 1, got %d", length)
+		var output bytes.Buffer
+		c := newShellCompleter(map[string]executable{
+			"echo": {builtin: true},
+			"exit": {builtin: true},
+		}, &output)
+
+		// 1st Tab: rings bell and leaves buffer untouched
+		candidates, length := c.Do([]rune("e"), 1)
+		if candidates != nil || length != 0 {
+			t.Fatalf("expected nil candidates and length 0 on 1st tab, got %v, %d", candidates, length)
 		}
-		if len(candidates) != 2 {
-			t.Fatalf("expected 2 candidates ('echo', 'exit'), got %d", len(candidates))
+		if output.String() != "\x07" {
+			t.Fatalf("expected bell output on 1st tab, got %q", output.String())
 		}
-		if string(candidates[0]) != "cho " || string(candidates[1]) != "xit " {
-			t.Errorf("unexpected candidates: %v", candidates)
+
+		// 2nd Tab: displays matches and prompt
+		output.Reset()
+		candidates, length = c.Do([]rune("e"), 1)
+		if candidates != nil || length != 0 {
+			t.Fatalf("expected nil candidates and length 0 on 2nd tab, got %v, %d", candidates, length)
+		}
+		expectedOutput := "\necho  exit\n$ e"
+		if output.String() != expectedOutput {
+			t.Fatalf("expected output %q, got %q", expectedOutput, output.String())
 		}
 	})
 
@@ -196,16 +211,28 @@ func TestShellCompleter_CompleteCommand_Unicode(t *testing.T) {
 	})
 
 	t.Run("Unicode multiple matches", func(t *testing.T) {
+		var output bytes.Buffer
+		c := newShellCompleter(execs, &output)
 		input := "gö_"
-		candidates, length := completer.Do([]rune(input), len([]rune(input)))
-		if length != 3 { // 3 runes: g, ö, _
-			t.Fatalf("expected length 3 runes, got %d", length)
+
+		// 1st Tab: rings bell and leaves buffer untouched
+		candidates, length := c.Do([]rune(input), len([]rune(input)))
+		if candidates != nil || length != 0 {
+			t.Fatalf("expected nil candidates and length 0 on 1st tab, got %v, %d", candidates, length)
 		}
-		if len(candidates) != 2 {
-			t.Fatalf("expected 2 candidates, got %d", len(candidates))
+		if output.String() != "\x07" {
+			t.Fatalf("expected bell output on 1st tab, got %q", output.String())
 		}
-		if string(candidates[0]) != "runner " || string(candidates[1]) != "scanner " {
-			t.Fatalf("unexpected candidates: %v", candidates)
+
+		// 2nd Tab: displays matches and prompt
+		output.Reset()
+		candidates, length = c.Do([]rune(input), len([]rune(input)))
+		if candidates != nil || length != 0 {
+			t.Fatalf("expected nil candidates and length 0 on 2nd tab, got %v, %d", candidates, length)
+		}
+		expectedOutput := "\ngö_runner  gö_scanner\n$ gö_"
+		if output.String() != expectedOutput {
+			t.Fatalf("expected output %q, got %q", expectedOutput, output.String())
 		}
 	})
 
