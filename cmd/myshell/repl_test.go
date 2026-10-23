@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"io"
 	"os"
 	"path/filepath"
 	"strings"
@@ -77,7 +78,7 @@ func TestShellCompleter_CompleteCommand(t *testing.T) {
 		"custom_bin": {builtin: false, path: "/usr/bin"},
 	}
 
-	completer := newShellCompleter(execs)
+	completer := newShellCompleter(execs, io.Discard)
 
 	t.Run("Complete single match builtin", func(t *testing.T) {
 		candidates, length := completer.Do([]rune("ech"), 3)
@@ -139,7 +140,7 @@ func TestShellCompleter_CompletePath(t *testing.T) {
 		t.Fatalf("failed to create test dir: %v", err)
 	}
 
-	completer := newShellCompleter(map[string]executable{"cat": {builtin: false}})
+	completer := newShellCompleter(map[string]executable{"cat": {builtin: false}}, io.Discard)
 
 	t.Run("Complete file argument", func(t *testing.T) {
 		input := "cat " + filepath.Join(tempDir, "sample_f")

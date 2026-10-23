@@ -1,6 +1,7 @@
 package main
 
 import (
+	"io"
 	"os"
 	"sort"
 	"strings"
@@ -10,12 +11,24 @@ import (
 // for shell built-in commands, PATH executables, and filesystem paths.
 type ShellCompleter struct {
 	executables map[string]executable
+	output      io.Writer
 }
 
 // newShellCompleter initializes a ShellCompleter with the known executables.
-func newShellCompleter(executables map[string]executable) *ShellCompleter {
+func newShellCompleter(executables map[string]executable, output io.Writer) *ShellCompleter {
+	if output == nil {
+		output = os.Stderr
+	}
+
 	return &ShellCompleter{
 		executables: executables,
+		output:      output,
+	}
+}
+
+func (c *ShellCompleter) ringBell() {
+	if c.output != nil {
+		_, _ = c.output.Write([]byte("\x07"))
 	}
 }
 
@@ -50,6 +63,7 @@ func (c *ShellCompleter) completeCommand(prefix string) ([][]rune, int) {
 	}
 
 	if len(matches) == 0 {
+		c.ringBell()
 		return nil, 0
 	}
 
@@ -109,6 +123,7 @@ func (c *ShellCompleter) completePath(sub string) ([][]rune, int) {
 
 	entries, err := os.ReadDir(dirToRead)
 	if err != nil {
+		c.ringBell()
 		return nil, 0
 	}
 
@@ -130,6 +145,7 @@ func (c *ShellCompleter) completePath(sub string) ([][]rune, int) {
 	}
 
 	if len(matches) == 0 {
+		c.ringBell()
 		return nil, 0
 	}
 

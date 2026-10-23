@@ -44,7 +44,7 @@ func NewShell(stdin io.Reader, stdout, stderr io.Writer) *Shell {
 		historyFile = filepath.Join(homeDir, ".myshell_history")
 	}
 
-	completer := newShellCompleter(executables)
+	completer := newShellCompleter(executables, stderr)
 
 	cfg := &readline.Config{
 		Prompt:       "$ ",
