@@ -166,6 +166,7 @@ func TestExecuteCommand(t *testing.T) {
 
 	execs := map[string]executable{
 		"echo":     {builtin: true},
+		"cd":       {builtin: true},
 		"myscript": {builtin: false, path: tempDir},
 	}
 
@@ -249,6 +250,239 @@ func TestExecuteCommand(t *testing.T) {
 		}
 		if !strings.Contains(stderr.String(), "Error creating file") {
 			t.Errorf("expected error message in stderr, got %q", stderr.String())
+		}
+	})
+
+	t.Run("Builtin redirection truncates pre-existing file", func(t *testing.T) {
+		existingFile := filepath.Join(tempDir, "existing_builtin.txt")
+		if err := os.WriteFile(existingFile, []byte("old prior contents that must be overwritten"), 0644); err != nil {
+			t.Fatalf("failed to create pre-existing file: %v", err)
+		}
+
+		var stdout, stderr bytes.Buffer
+		err := executeCommand(cmdInput{
+			command:            "echo",
+			args:               []string{"new", "content"},
+			redirectedStdout:   true,
+			redirectedFileName: existingFile,
+		}, execs, &stdout, &stderr)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		data, err := os.ReadFile(existingFile)
+		if err != nil {
+			t.Fatalf("failed to read redirected file: %v", err)
+		}
+		if string(data) != "new content\n" {
+			t.Errorf("got file content %q, want %q", string(data), "new content\n")
+		}
+	})
+
+	t.Run("External command redirection truncates pre-existing file", func(t *testing.T) {
+		existingFile := filepath.Join(tempDir, "existing_script.txt")
+		if err := os.WriteFile(existingFile, []byte("long existing content before script execution"), 0644); err != nil {
+			t.Fatalf("failed to create pre-existing file: %v", err)
+		}
+
+		var stdout, stderr bytes.Buffer
+		err := executeCommand(cmdInput{
+			command:            dummyScript,
+			args:               []string{},
+			redirectedStdout:   true,
+			redirectedFileName: existingFile,
+		}, map[string]executable{dummyScript: {builtin: false, path: tempDir}}, &stdout, &stderr)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		data, err := os.ReadFile(existingFile)
+		if err != nil {
+			t.Fatalf("failed to read redirected file: %v", err)
+		}
+		if strings.TrimSpace(string(data)) != "script output" {
+			t.Errorf("got file content %q, want %q", string(data), "script output")
+		}
+	})
+
+	t.Run("Stderr redirection truncates pre-existing file", func(t *testing.T) {
+		existingFile := filepath.Join(tempDir, "existing_stderr.txt")
+		if err := os.WriteFile(existingFile, []byte("prior error log content"), 0644); err != nil {
+			t.Fatalf("failed to create pre-existing file: %v", err)
+		}
+
+		var stdout, stderr bytes.Buffer
+		err := executeCommand(cmdInput{
+			command:            "cd",
+			args:               []string{"/nonexistent/directory/path/12345"},
+			redirectedStderr:   true,
+			redirectedFileName: existingFile,
+		}, execs, &stdout, &stderr)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		data, err := os.ReadFile(existingFile)
+		if err != nil {
+			t.Fatalf("failed to read redirected file: %v", err)
+		}
+		if !strings.Contains(string(data), "cd: /nonexistent/directory/path/12345: No such file or directory") {
+			t.Errorf("expected cd error in file, got %q", string(data))
+		}
+		if strings.Contains(string(data), "prior error log content") {
+			t.Errorf("expected prior content to be truncated, but it was found in %q", string(data))
+		}
+	})
+}
+
+func TestExecuteCommand_AppendRedirection(t *testing.T) {
+	tempDir := t.TempDir()
+	execs := map[string]executable{
+		"echo": {builtin: true},
+		"cd":   {builtin: true},
+	}
+
+	dummyScript := filepath.Join(tempDir, "dummy_script.sh")
+	if err := os.WriteFile(dummyScript, []byte("#!/bin/sh\necho 'script output'"), 0755); err != nil {
+		t.Fatalf("failed to create dummy script: %v", err)
+	}
+
+	t.Run("Builtin echo appends to existing file", func(t *testing.T) {
+		outFile := filepath.Join(tempDir, "echo_append.txt")
+		if err := os.WriteFile(outFile, []byte("initial line\n"), 0644); err != nil {
+			t.Fatalf("failed to create initial file: %v", err)
+		}
+
+		var stdout, stderr bytes.Buffer
+		err := executeCommand(cmdInput{
+			command:            "echo",
+			args:               []string{"second", "line"},
+			redirectedStdout:   true,
+			redirectAppend:     true,
+			redirectedFileName: outFile,
+		}, execs, &stdout, &stderr)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		data, err := os.ReadFile(outFile)
+		if err != nil {
+			t.Fatalf("failed to read redirected file: %v", err)
+		}
+		expected := "initial line\nsecond line\n"
+		if string(data) != expected {
+			t.Errorf("got %q, want %q", string(data), expected)
+		}
+	})
+
+	t.Run("Multiple consecutive appends accumulate in order", func(t *testing.T) {
+		outFile := filepath.Join(tempDir, "multi_append.txt")
+		var stdout, stderr bytes.Buffer
+
+		for _, word := range []string{"first", "second", "third"} {
+			err := executeCommand(cmdInput{
+				command:            "echo",
+				args:               []string{word},
+				redirectedStdout:   true,
+				redirectAppend:     true,
+				redirectedFileName: outFile,
+			}, execs, &stdout, &stderr)
+			if err != nil {
+				t.Fatalf("unexpected error appending %q: %v", word, err)
+			}
+		}
+
+		data, err := os.ReadFile(outFile)
+		if err != nil {
+			t.Fatalf("failed to read redirected file: %v", err)
+		}
+		expected := "first\nsecond\nthird\n"
+		if string(data) != expected {
+			t.Errorf("got %q, want %q", string(data), expected)
+		}
+	})
+
+	t.Run("External command appends to existing file", func(t *testing.T) {
+		outFile := filepath.Join(tempDir, "script_append.txt")
+		if err := os.WriteFile(outFile, []byte("header line\n"), 0644); err != nil {
+			t.Fatalf("failed to create initial file: %v", err)
+		}
+
+		var stdout, stderr bytes.Buffer
+		err := executeCommand(cmdInput{
+			command:            dummyScript,
+			args:               []string{},
+			redirectedStdout:   true,
+			redirectAppend:     true,
+			redirectedFileName: outFile,
+		}, map[string]executable{dummyScript: {builtin: false, path: tempDir}}, &stdout, &stderr)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		data, err := os.ReadFile(outFile)
+		if err != nil {
+			t.Fatalf("failed to read redirected file: %v", err)
+		}
+		expected := "header line\nscript output\n"
+		if string(data) != expected {
+			t.Errorf("got %q, want %q", string(data), expected)
+		}
+	})
+
+	t.Run("Stderr appends to existing log file", func(t *testing.T) {
+		outFile := filepath.Join(tempDir, "stderr_append.log")
+		if err := os.WriteFile(outFile, []byte("existing error log\n"), 0644); err != nil {
+			t.Fatalf("failed to create initial file: %v", err)
+		}
+
+		var stdout, stderr bytes.Buffer
+		err := executeCommand(cmdInput{
+			command:            "cd",
+			args:               []string{"/nonexistent/directory/path/99999"},
+			redirectedStderr:   true,
+			redirectAppend:     true,
+			redirectedFileName: outFile,
+		}, execs, &stdout, &stderr)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		data, err := os.ReadFile(outFile)
+		if err != nil {
+			t.Fatalf("failed to read redirected file: %v", err)
+		}
+		content := string(data)
+		if !strings.HasPrefix(content, "existing error log\n") {
+			t.Errorf("expected existing log at prefix, got %q", content)
+		}
+		if !strings.Contains(content, "cd: /nonexistent/directory/path/99999: No such file or directory") {
+			t.Errorf("expected error message appended, got %q", content)
+		}
+	})
+
+	t.Run("Append creates new file if non-existent", func(t *testing.T) {
+		outFile := filepath.Join(tempDir, "new_file_append.txt")
+		var stdout, stderr bytes.Buffer
+
+		err := executeCommand(cmdInput{
+			command:            "echo",
+			args:               []string{"created", "and", "appended"},
+			redirectedStdout:   true,
+			redirectAppend:     true,
+			redirectedFileName: outFile,
+		}, execs, &stdout, &stderr)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		data, err := os.ReadFile(outFile)
+		if err != nil {
+			t.Fatalf("failed to read redirected file: %v", err)
+		}
+		expected := "created and appended\n"
+		if string(data) != expected {
+			t.Errorf("got %q, want %q", string(data), expected)
 		}
 	})
 }

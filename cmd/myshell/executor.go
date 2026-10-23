@@ -89,7 +89,15 @@ func executeCommand(c cmdInput, executables map[string]executable, defaultStdout
 
 	if c.redirectedStdout || c.redirectedStderr {
 		var err error
-		redirectFile, err = os.Create(c.redirectedFileName)
+		flags := os.O_CREATE | os.O_WRONLY
+		if c.redirectAppend {
+			flags |= os.O_APPEND
+		} else {
+			flags |= os.O_TRUNC
+		}
+		// Open the file with O_CREATE|O_WRONLY and either O_APPEND or O_TRUNC to ensure
+		// correct output redirection semantics while maintaining standard permissions.
+		redirectFile, err = os.OpenFile(c.redirectedFileName, flags, 0644)
 		if err != nil {
 			_, _ = fmt.Fprintf(defaultStderr, "Error creating file %s: %s\n", c.redirectedFileName, err.Error())
 			return err

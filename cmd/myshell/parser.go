@@ -8,6 +8,7 @@ type cmdInput struct {
 	args               []string
 	redirectedStdout   bool
 	redirectedStderr   bool
+	redirectAppend     bool
 	redirectedFileName string
 }
 
