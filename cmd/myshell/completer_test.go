@@ -320,6 +320,43 @@ func TestCompleterPathMultipleMatches(t *testing.T) {
 	}
 }
 
+func TestCompleterPathMultipleMatches_DirectoryTrailingSlash(t *testing.T) {
+	tempDir := t.TempDir()
+	restoreWorkingDirectory(t, tempDir)
+
+	if err := os.Mkdir("foo_dir", 0755); err != nil {
+		t.Fatalf("failed to create test dir: %v", err)
+	}
+	if err := os.WriteFile("foo_file.txt", []byte("1"), 0644); err != nil {
+		t.Fatalf("failed to create test file: %v", err)
+	}
+
+	var output bytes.Buffer
+	completer := newShellCompleter(nil, &output)
+
+	input := "cat foo_"
+
+	// 1st Tab: rings bell
+	candidates, length := completer.Do([]rune(input), len([]rune(input)))
+	if candidates != nil || length != 0 {
+		t.Fatalf("expected nil candidates and length 0 on 1st tab, got %v, %d", candidates, length)
+	}
+	if got := output.String(); got != "\x07" {
+		t.Fatalf("expected bell output on 1st tab, got %q", got)
+	}
+
+	// 2nd Tab: directory match is listed with a trailing slash
+	output.Reset()
+	candidates, length = completer.Do([]rune(input), len([]rune(input)))
+	if candidates != nil || length != 0 {
+		t.Fatalf("expected nil candidates and length 0 on 2nd tab, got %v, %d", candidates, length)
+	}
+	expectedOutput := "\nfoo_dir/  foo_file.txt\n$ cat foo_"
+	if got := output.String(); got != expectedOutput {
+		t.Fatalf("expected output %q, got %q", expectedOutput, got)
+	}
+}
+
 func restoreWorkingDirectory(t *testing.T, dir string) {
 	t.Helper()
 

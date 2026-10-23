@@ -134,15 +134,7 @@ func (c *ShellCompleter) completeCommand(prefix string, line []rune, pos int) ([
 		return [][]rune{[]rune(suffix)}, len([]rune(prefix))
 	}
 
-	if c.tabCount == 0 {
-		c.ringBell()
-		c.tabCount = 1
-		return nil, 0
-	}
-
-	_, _ = fmt.Fprintf(c.output, "\n%s\n$ %s", strings.Join(matches, "  "), string(line[:pos]))
-	c.tabCount = 0
-	return nil, 0
+	return c.listOrBell(matches, line, pos)
 }
 
 // completePath completes filesystem paths (files and directories) for command arguments.
@@ -250,7 +242,11 @@ func (c *ShellCompleter) completePath(sub string, line []rune, pos int) ([][]run
 	var matchNames []string
 	var escapedNames []string
 	for _, m := range matches {
-		matchNames = append(matchNames, m.name)
+		displayName := m.name
+		if m.isDir {
+			displayName += "/"
+		}
+		matchNames = append(matchNames, displayName)
 		escapedNames = append(escapedNames, m.escapedName)
 	}
 
@@ -261,13 +257,19 @@ func (c *ShellCompleter) completePath(sub string, line []rune, pos int) ([][]run
 		return [][]rune{[]rune(suffix)}, len([]rune(filePart))
 	}
 
+	return c.listOrBell(matchNames, line, pos)
+}
+
+// listOrBell rings the terminal bell on the first Tab for an ambiguous prefix,
+// then lists the candidates on the second consecutive Tab.
+func (c *ShellCompleter) listOrBell(candidates []string, line []rune, pos int) ([][]rune, int) {
 	if c.tabCount == 0 {
 		c.ringBell()
 		c.tabCount = 1
 		return nil, 0
 	}
 
-	_, _ = fmt.Fprintf(c.output, "\n%s\n$ %s", strings.Join(matchNames, "  "), string(line[:pos]))
+	_, _ = fmt.Fprintf(c.output, "\n%s\n$ %s", strings.Join(candidates, "  "), string(line[:pos]))
 	c.tabCount = 0
 	return nil, 0
 }
