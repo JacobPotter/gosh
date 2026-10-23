@@ -30,14 +30,14 @@ func main() {
 		}
 		command := input[:len(input)-1]
 
-		cmdSplit := parseArgs(command)
+		cmdArgs := tokenizeInput(command)
 
-		if len(cmdSplit) == 0 {
+		if len(cmdArgs) == 0 {
 			continue
 		}
 
-		cmd := cmdSplit[0]
-		args := cmdSplit[1:]
+		cmd := cmdArgs[0]
+		args := cmdArgs[1:]
 
 		e, ok := executables[cmd]
 		if !ok {
@@ -45,7 +45,7 @@ func main() {
 			continue
 		}
 		if e.builtin {
-			err = handleBuiltins(builtin(cmd), args, executables)
+			err = handleBuiltins(builtin(cmd), args, executables, os.Stdout)
 			if err != nil {
 				fmt.Fprintln(os.Stderr, err.Error())
 				continue
@@ -62,48 +62,4 @@ func main() {
 
 	}
 
-}
-
-func parseArgs(input string) []string {
-	var args []string
-	var current strings.Builder
-	inSingleQuotes := false
-	inDoubleQuotes := false
-	escaped := false
-
-	for _, r := range input {
-
-		if escaped {
-			current.WriteRune(r)
-			escaped = false
-			continue
-		}
-
-		switch {
-		case r == '\'' && !inDoubleQuotes:
-			inSingleQuotes = !inSingleQuotes
-		case r == '"' && !inSingleQuotes && !escaped:
-			inDoubleQuotes = !inDoubleQuotes
-		case (r == ' ' || r == '\t') && !inSingleQuotes && !inDoubleQuotes:
-			if current.Len() > 0 {
-				args = append(args, current.String())
-				current.Reset()
-			}
-		case r == '\\' && !inSingleQuotes:
-			escaped = true
-
-		default:
-			current.WriteRune(r)
-		}
-	}
-
-	if escaped {
-		current.WriteRune('\\')
-	}
-
-	if current.Len() > 0 {
-		args = append(args, current.String())
-	}
-
-	return args
 }

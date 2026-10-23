@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"io"
 	"io/fs"
 	"os"
 	"strconv"
@@ -53,7 +54,7 @@ func findExecutables(paths []string) map[string]executable {
 	return executables
 }
 
-func handleBuiltins(cmd builtin, args []string, executables map[string]executable) error {
+func handleBuiltins(cmd builtin, args []string, executables map[string]executable, outputWriter io.Writer) error {
 	switch cmd {
 	case Exit:
 		if len(args) == 0 {
@@ -66,16 +67,16 @@ func handleBuiltins(cmd builtin, args []string, executables map[string]executabl
 		os.Exit(int(code))
 	case Echo:
 		str := strings.Join(args, " ")
-		fmt.Fprintln(os.Stdout, str)
+		fmt.Fprintln(outputWriter, str)
 	case Type:
 		if e, ok := executables[args[0]]; ok {
 			if e.builtin {
-				fmt.Fprintf(os.Stdout, "%s is a shell builtin\n", args[0])
+				fmt.Fprintf(outputWriter, "%s is a shell builtin\n", args[0])
 				return nil
 
 			}
 
-			fmt.Fprintf(os.Stdout, "%s is %s/%s\n", args[0], e.path, args[0])
+			fmt.Fprintf(outputWriter, "%s is %s/%s\n", args[0], e.path, args[0])
 			return nil
 		}
 
@@ -85,7 +86,7 @@ func handleBuiltins(cmd builtin, args []string, executables map[string]executabl
 		if err != nil {
 			return err
 		}
-		fmt.Fprintln(os.Stdout, path)
+		fmt.Fprintln(outputWriter, path)
 	case Cd:
 		if len(args) == 0 {
 			return nil
@@ -126,3 +127,47 @@ const (
 	Pwd  builtin = "pwd"
 	Cd   builtin = "cd"
 )
+
+func tokenizeInput(input string) []string {
+	var args []string
+	var current strings.Builder
+	inSingleQuotes := false
+	inDoubleQuotes := false
+	escaped := false
+
+	for _, r := range input {
+
+		if escaped {
+			current.WriteRune(r)
+			escaped = false
+			continue
+		}
+
+		switch {
+		case r == '\'' && !inDoubleQuotes:
+			inSingleQuotes = !inSingleQuotes
+		case r == '"' && !inSingleQuotes && !escaped:
+			inDoubleQuotes = !inDoubleQuotes
+		case (r == ' ' || r == '\t') && !inSingleQuotes && !inDoubleQuotes:
+			if current.Len() > 0 {
+				args = append(args, current.String())
+				current.Reset()
+			}
+		case r == '\\' && !inSingleQuotes:
+			escaped = true
+
+		default:
+			current.WriteRune(r)
+		}
+	}
+
+	if escaped {
+		current.WriteRune('\\')
+	}
+
+	if current.Len() > 0 {
+		args = append(args, current.String())
+	}
+
+	return args
+}
