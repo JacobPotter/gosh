@@ -13,6 +13,7 @@ import (
 // Shell represents the interactive shell session encapsulating I/O streams and executable cache.
 type Shell struct {
 	rl          *readline.Instance
+	initErr     error
 	executables map[string]executable
 	stdout      io.Writer
 	stderr      io.Writer
@@ -20,6 +21,9 @@ type Shell struct {
 
 // NewShell constructs a new Shell instance with the provided standard streams and initializes executable discovery.
 func NewShell(stdin io.Reader, stdout, stderr io.Writer) *Shell {
+	if stdin == nil {
+		stdin = os.Stdin
+	}
 	if stdout == nil {
 		stdout = os.Stdout
 	}
@@ -28,19 +32,19 @@ func NewShell(stdin io.Reader, stdout, stderr io.Writer) *Shell {
 	}
 
 	var stdinCloser io.ReadCloser
-	if stdin != nil {
-		var ok bool
-		if stdinCloser, ok = stdin.(io.ReadCloser); !ok {
-			stdinCloser = io.NopCloser(stdin)
-		}
+	var ok bool
+	if stdinCloser, ok = stdin.(io.ReadCloser); !ok {
+		stdinCloser = io.NopCloser(stdin)
 	}
 
-	path := os.Getenv("PATH")
-	paths := strings.Split(path, string(os.PathListSeparator))
+	var paths []string
+	if pathEnv := os.Getenv("PATH"); pathEnv != "" {
+		paths = strings.Split(pathEnv, string(os.PathListSeparator))
+	}
 	executables := findExecutables(paths)
 
 	var historyFile string
-	if homeDir, err := os.UserHomeDir(); err == nil {
+	if homeDir, err := os.UserHomeDir(); err == nil && homeDir != "" {
 		historyFile = filepath.Join(homeDir, ".myshell_history")
 	}
 
@@ -63,12 +67,15 @@ func NewShell(stdin io.Reader, stdout, stderr io.Writer) *Shell {
 	}
 
 	rl, err := readline.NewEx(cfg)
+	var initErr error
 	if err != nil {
+		initErr = err
 		rl = nil
 	}
 
 	return &Shell{
 		rl:          rl,
+		initErr:     initErr,
 		executables: executables,
 		stdout:      stdout,
 		stderr:      stderr,
@@ -85,6 +92,9 @@ func (s *Shell) Close() error {
 
 // Run starts the read-eval-print loop (REPL), prompting the user and executing commands until EOF or exit.
 func (s *Shell) Run() error {
+	if s.initErr != nil {
+		return s.initErr
+	}
 	if s.rl == nil {
 		return nil
 	}
@@ -95,7 +105,7 @@ func (s *Shell) Run() error {
 			if errors.Is(err, readline.ErrInterrupt) {
 				continue
 			}
-			if err == io.EOF {
+			if errors.Is(err, io.EOF) {
 				return nil
 			}
 			return err

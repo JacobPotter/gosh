@@ -108,6 +108,33 @@ func TestCompleterMissingDirectoryRingsBell(t *testing.T) {
 	}
 }
 
+func TestShellCompleter_EmptyAndWhitespaceInput(t *testing.T) {
+	var bellOutput bytes.Buffer
+	completer := newShellCompleter(map[string]executable{"echo": {builtin: true}}, &bellOutput)
+
+	t.Run("Empty line rings bell", func(t *testing.T) {
+		bellOutput.Reset()
+		candidates, length := completer.Do([]rune(""), 0)
+		if candidates != nil || length != 0 {
+			t.Fatalf("expected nil candidates and 0 length, got %v, %d", candidates, length)
+		}
+		if bellOutput.String() != "\x07" {
+			t.Fatalf("expected bell output, got %q", bellOutput.String())
+		}
+	})
+
+	t.Run("Whitespace only line rings bell", func(t *testing.T) {
+		bellOutput.Reset()
+		candidates, length := completer.Do([]rune("   \t  "), len([]rune("   \t  ")))
+		if candidates != nil || length != 0 {
+			t.Fatalf("expected nil candidates and 0 length, got %v, %d", candidates, length)
+		}
+		if bellOutput.String() != "\x07" {
+			t.Fatalf("expected bell output, got %q", bellOutput.String())
+		}
+	})
+}
+
 func restoreWorkingDirectory(t *testing.T, dir string) {
 	t.Helper()
 

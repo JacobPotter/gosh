@@ -3,6 +3,7 @@ package main
 import (
 	"io"
 	"os"
+	"path/filepath"
 	"sort"
 	"strings"
 )
@@ -27,7 +28,7 @@ func newShellCompleter(executables map[string]executable, output io.Writer) *She
 }
 
 func (c *ShellCompleter) ringBell() {
-	if c.output != nil {
+	if c != nil && c.output != nil {
 		_, _ = c.output.Write([]byte("\x07"))
 	}
 }
@@ -55,6 +56,11 @@ func (c *ShellCompleter) Do(line []rune, pos int) (newLine [][]rune, length int)
 
 // completeCommand completes built-in commands and executables found in PATH.
 func (c *ShellCompleter) completeCommand(prefix string) ([][]rune, int) {
+	if prefix == "" {
+		c.ringBell()
+		return nil, 0
+	}
+
 	var matches []string
 	for name := range c.executables {
 		if strings.HasPrefix(name, prefix) {
@@ -73,7 +79,7 @@ func (c *ShellCompleter) completeCommand(prefix string) ([][]rune, int) {
 	prefixRunesLen := len([]rune(prefix))
 
 	for _, m := range matches {
-		suffix := m[len(prefix):] + " "
+		suffix := strings.TrimPrefix(m, prefix) + " "
 		candidates = append(candidates, []rune(suffix))
 	}
 
@@ -102,6 +108,14 @@ func (c *ShellCompleter) completePath(sub string) ([][]rune, int) {
 		argPrefix = sub[lastSpace+1:]
 	}
 
+	if argPrefix == "~" {
+		if _, err := os.UserHomeDir(); err != nil {
+			c.ringBell()
+			return nil, 0
+		}
+		return [][]rune{[]rune("/")}, len([]rune("~"))
+	}
+
 	var dirPart, filePart string
 	lastSlash := strings.LastIndex(argPrefix, "/")
 	if lastSlash != -1 {
@@ -112,13 +126,11 @@ func (c *ShellCompleter) completePath(sub string) ([][]rune, int) {
 		filePart = argPrefix
 	}
 
-	dirToRead := dirPart
-	if dirToRead == "" {
-		dirToRead = "."
-	} else if strings.HasPrefix(dirToRead, "~") {
-		if homeDir, err := os.UserHomeDir(); err == nil {
-			dirToRead = strings.Replace(dirToRead, "~", homeDir, 1)
-		}
+	unescapedDir := unescapeArg(dirPart)
+	dirToRead, err := resolveDir(unescapedDir)
+	if err != nil {
+		c.ringBell()
+		return nil, 0
 	}
 
 	entries, err := os.ReadDir(dirToRead)
@@ -127,19 +139,21 @@ func (c *ShellCompleter) completePath(sub string) ([][]rune, int) {
 		return nil, 0
 	}
 
-	var matches []string
-	includeHidden := strings.HasPrefix(filePart, ".")
+	unescapedFilePart := unescapeArg(filePart)
+	includeHidden := strings.HasPrefix(unescapedFilePart, ".")
 
+	var matches []string
 	for _, entry := range entries {
 		name := entry.Name()
 		if !includeHidden && strings.HasPrefix(name, ".") {
 			continue
 		}
-		if strings.HasPrefix(name, filePart) {
+		if strings.HasPrefix(name, unescapedFilePart) {
+			escaped := escapePath(name)
 			if entry.IsDir() {
-				matches = append(matches, name+"/")
+				matches = append(matches, escaped+"/")
 			} else {
-				matches = append(matches, name+" ")
+				matches = append(matches, escaped+" ")
 			}
 		}
 	}
@@ -155,9 +169,51 @@ func (c *ShellCompleter) completePath(sub string) ([][]rune, int) {
 	var candidates [][]rune
 
 	for _, m := range matches {
-		suffix := m[len(filePart):]
+		suffix := strings.TrimPrefix(m, filePart)
 		candidates = append(candidates, []rune(suffix))
 	}
 
 	return candidates, filePartRunesLen
+}
+
+func resolveDir(dirPart string) (string, error) {
+	if dirPart == "" {
+		return ".", nil
+	}
+	if dirPart == "~" {
+		return os.UserHomeDir()
+	}
+	if strings.HasPrefix(dirPart, "~/") || strings.HasPrefix(dirPart, "~"+string(os.PathSeparator)) {
+		homeDir, err := os.UserHomeDir()
+		if err != nil {
+			return "", err
+		}
+		return filepath.Join(homeDir, dirPart[2:]), nil
+	}
+	return filepath.Clean(dirPart), nil
+}
+
+func unescapeArg(s string) string {
+	var sb strings.Builder
+	runes := []rune(s)
+	for i := 0; i < len(runes); i++ {
+		if runes[i] == '\\' && i+1 < len(runes) {
+			i++
+			sb.WriteRune(runes[i])
+		} else {
+			sb.WriteRune(runes[i])
+		}
+	}
+	return sb.String()
+}
+
+func escapePath(s string) string {
+	var sb strings.Builder
+	for _, r := range s {
+		if r == ' ' || r == '\t' {
+			sb.WriteRune('\\')
+		}
+		sb.WriteRune(r)
+	}
+	return sb.String()
 }
