@@ -1,0 +1,254 @@
+package main
+
+import (
+	"bytes"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+)
+
+func TestIsExecutable(t *testing.T) {
+	tempDir := t.TempDir()
+
+	execPath := filepath.Join(tempDir, "executable_bin")
+	if err := os.WriteFile(execPath, []byte("#!/bin/sh\n"), 0755); err != nil {
+		t.Fatalf("failed to create executable fixture: %v", err)
+	}
+
+	nonExecPath := filepath.Join(tempDir, "regular_file")
+	if err := os.WriteFile(nonExecPath, []byte("data"), 0644); err != nil {
+		t.Fatalf("failed to create non-executable fixture: %v", err)
+	}
+
+	subDirPath := filepath.Join(tempDir, "subdir")
+	if err := os.Mkdir(subDirPath, 0755); err != nil {
+		t.Fatalf("failed to create subdir fixture: %v", err)
+	}
+
+	entries, err := os.ReadDir(tempDir)
+	if err != nil {
+		t.Fatalf("failed to read temp dir: %v", err)
+	}
+
+	entryMap := make(map[string]os.DirEntry)
+	for _, e := range entries {
+		entryMap[e.Name()] = e
+	}
+
+	tests := []struct {
+		name      string
+		entryName string
+		wantExec  bool
+		wantErr   bool
+	}{
+		{
+			name:      "Executable file with 0755 permissions",
+			entryName: "executable_bin",
+			wantExec:  true,
+			wantErr:   false,
+		},
+		{
+			name:      "Non-executable regular file with 0644 permissions",
+			entryName: "regular_file",
+			wantExec:  false,
+			wantErr:   false,
+		},
+		{
+			name:      "Subdirectory entry",
+			entryName: "subdir",
+			wantExec:  true, // Directory mode has 0111 bits set, though findExecutables filters out IsDir()
+			wantErr:   false,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			entry, ok := entryMap[tt.entryName]
+			if !ok {
+				t.Fatalf("entry %q not found in fixtures", tt.entryName)
+			}
+
+			isExec, err := isExecutable(entry)
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("isExecutable() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if isExec != tt.wantExec {
+				t.Errorf("isExecutable() = %v, want %v", isExec, tt.wantExec)
+			}
+		})
+	}
+}
+
+func TestFindExecutables(t *testing.T) {
+	tempDir1 := t.TempDir()
+	tempDir2 := t.TempDir()
+	nonExistentDir := filepath.Join(t.TempDir(), "does_not_exist")
+
+	// In dir1: duplicate_cmd (exec), unique_cmd1 (exec), dir1_sub (dir), not_exec (non-exec)
+	if err := os.WriteFile(filepath.Join(tempDir1, "duplicate_cmd"), []byte("#!/bin/sh"), 0755); err != nil {
+		t.Fatalf("failed to setup fixture: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(tempDir1, "unique_cmd1"), []byte("#!/bin/sh"), 0755); err != nil {
+		t.Fatalf("failed to setup fixture: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(tempDir1, "not_exec"), []byte("text"), 0644); err != nil {
+		t.Fatalf("failed to setup fixture: %v", err)
+	}
+	if err := os.Mkdir(filepath.Join(tempDir1, "dir1_sub"), 0755); err != nil {
+		t.Fatalf("failed to setup fixture: %v", err)
+	}
+
+	// In dir2: duplicate_cmd (exec with diff path), unique_cmd2 (exec)
+	if err := os.WriteFile(filepath.Join(tempDir2, "duplicate_cmd"), []byte("#!/bin/sh"), 0755); err != nil {
+		t.Fatalf("failed to setup fixture: %v", err)
+	}
+	if err := os.WriteFile(filepath.Join(tempDir2, "unique_cmd2"), []byte("#!/bin/sh"), 0755); err != nil {
+		t.Fatalf("failed to setup fixture: %v", err)
+	}
+
+	paths := []string{tempDir1, tempDir2, nonExistentDir}
+	executables := findExecutables(paths)
+
+	// Verify builtins are correctly registered
+	expectedBuiltins := []builtin{Exit, Echo, Type, Pwd, Cd}
+	for _, b := range expectedBuiltins {
+		exec, ok := executables[string(b)]
+		if !ok {
+			t.Errorf("expected builtin %q to be present in executables map", b)
+			continue
+		}
+		if !exec.builtin {
+			t.Errorf("expected builtin %q to have builtin=true, got false", b)
+		}
+	}
+
+	// Verify precedence: duplicate_cmd should point to tempDir1
+	dupExec, ok := executables["duplicate_cmd"]
+	if !ok {
+		t.Fatalf("expected duplicate_cmd to be found in executables")
+	}
+	if dupExec.path != tempDir1 {
+		t.Errorf("expected duplicate_cmd path to be %q (first match), got %q", tempDir1, dupExec.path)
+	}
+	if dupExec.builtin {
+		t.Errorf("expected duplicate_cmd to have builtin=false")
+	}
+
+	// Verify unique_cmd1 and unique_cmd2
+	cmd1, ok := executables["unique_cmd1"]
+	if !ok || cmd1.path != tempDir1 {
+		t.Errorf("expected unique_cmd1 to be mapped to %q, got %+v", tempDir1, cmd1)
+	}
+
+	cmd2, ok := executables["unique_cmd2"]
+	if !ok || cmd2.path != tempDir2 {
+		t.Errorf("expected unique_cmd2 to be mapped to %q, got %+v", tempDir2, cmd2)
+	}
+
+	// Verify non-executable and subdirectories are omitted
+	if _, ok := executables["not_exec"]; ok {
+		t.Errorf("did not expect non-executable 'not_exec' to be present in executables map")
+	}
+	if _, ok := executables["dir1_sub"]; ok {
+		t.Errorf("did not expect directory 'dir1_sub' to be present in executables map")
+	}
+}
+
+func TestExecuteCommand(t *testing.T) {
+	tempDir := t.TempDir()
+
+	// Create a dummy executable script
+	dummyScript := filepath.Join(tempDir, "myscript")
+	if err := os.WriteFile(dummyScript, []byte("#!/bin/sh\necho \"script output\"\n"), 0755); err != nil {
+		t.Fatalf("failed to create script: %v", err)
+	}
+
+	execs := map[string]executable{
+		"echo":     {builtin: true},
+		"myscript": {builtin: false, path: tempDir},
+	}
+
+	t.Run("Empty command does nothing", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		err := executeCommand(cmdInput{}, execs, &stdout, &stderr)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if stdout.Len() > 0 || stderr.Len() > 0 {
+			t.Errorf("expected no output for empty command")
+		}
+	})
+
+	t.Run("Unknown command prints not found to stderr", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		err := executeCommand(cmdInput{command: "nonexistent"}, execs, &stdout, &stderr)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if !strings.Contains(stderr.String(), "nonexistent: not found") {
+			t.Errorf("expected not found message, got %q", stderr.String())
+		}
+	})
+
+	t.Run("Builtin echo with redirection", func(t *testing.T) {
+		outFile := filepath.Join(tempDir, "echo_out.txt")
+		var stdout, stderr bytes.Buffer
+		err := executeCommand(cmdInput{
+			command:            "echo",
+			args:               []string{"hello", "redirect"},
+			redirectedStdout:   true,
+			redirectedFileName: outFile,
+		}, execs, &stdout, &stderr)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		data, err := os.ReadFile(outFile)
+		if err != nil {
+			t.Fatalf("failed to read redirected file: %v", err)
+		}
+		if string(data) != "hello redirect\n" {
+			t.Errorf("got file content %q, want %q", string(data), "hello redirect\n")
+		}
+	})
+
+	t.Run("External command with redirection", func(t *testing.T) {
+		outFile := filepath.Join(tempDir, "script_out.txt")
+		var stdout, stderr bytes.Buffer
+		err := executeCommand(cmdInput{
+			command:            dummyScript,
+			args:               []string{},
+			redirectedStdout:   true,
+			redirectedFileName: outFile,
+		}, map[string]executable{dummyScript: {builtin: false, path: tempDir}}, &stdout, &stderr)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		data, err := os.ReadFile(outFile)
+		if err != nil {
+			t.Fatalf("failed to read redirected file: %v", err)
+		}
+		if strings.TrimSpace(string(data)) != "script output" {
+			t.Errorf("got file content %q, want %q", string(data), "script output")
+		}
+	})
+
+	t.Run("Redirection error on invalid directory path", func(t *testing.T) {
+		invalidFile := filepath.Join(tempDir, "no_such_dir", "out.txt")
+		var stdout, stderr bytes.Buffer
+		err := executeCommand(cmdInput{
+			command:            "echo",
+			args:               []string{"fail"},
+			redirectedStdout:   true,
+			redirectedFileName: invalidFile,
+		}, execs, &stdout, &stderr)
+		if err == nil {
+			t.Fatalf("expected error creating file in nonexistent directory, got nil")
+		}
+		if !strings.Contains(stderr.String(), "Error creating file") {
+			t.Errorf("expected error message in stderr, got %q", stderr.String())
+		}
+	})
+}
