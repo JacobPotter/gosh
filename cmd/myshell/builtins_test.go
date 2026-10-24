@@ -303,7 +303,7 @@ func TestHandleBuiltins_Jobs(t *testing.T) {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
-	want := "[1]+ " + padString("Running", 24) + "first-command --flag value &\n" +
+	want := "[1]- " + padString("Running", 24) + "first-command --flag value &\n" +
 		"[2]+ " + padString("Running", 24) + "second-command &\n"
 	if got := buf.String(); got != want {
 		t.Errorf("handleBuiltins(Jobs) output = %q, want %q", got, want)
@@ -373,8 +373,19 @@ func TestExecuteJobs(t *testing.T) {
 				{command: "first", args: []string{"a", "b"}, pid: 42, jobNum: 1},
 				{command: "second", pid: 43, jobNum: 2},
 			},
-			want: "[1]+ " + padString("Running", 24) + "first a b &\n" +
+			want: "[1]- " + padString("Running", 24) + "first a b &\n" +
 				"[2]+ " + padString("Running", 24) + "second &\n",
+		},
+		{
+			name: "three jobs mark current previous and older",
+			jobs: []job{
+				{command: "first", pid: 42, jobNum: 1},
+				{command: "second", args: []string{"x"}, pid: 43, jobNum: 2},
+				{command: "third", pid: 44, jobNum: 3},
+			},
+			want: "[1]  " + padString("Running", 24) + "first &\n" +
+				"[2]- " + padString("Running", 24) + "second x &\n" +
+				"[3]+ " + padString("Running", 24) + "third &\n",
 		},
 	}
 

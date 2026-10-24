@@ -52,13 +52,26 @@ func handleBuiltins(cmd builtin, args []string, shell *Shell, outputWriter io.Wr
 }
 
 func executeJobs(outputWriter io.Writer, jobs []job) error {
-	for _, j := range jobs {
+	jobNum := len(jobs)
+	for i, j := range jobs {
 		parts := make([]string, 0, 1+len(j.args))
 		if j.command != "" {
 			parts = append(parts, j.command)
 		}
 		parts = append(parts, j.args...)
-		fmt.Fprintf(outputWriter, "[%d]+ %s%s &\n", j.jobNum, padString("Running", 24), strings.Join(parts, " "))
+
+		var jobMarker string
+
+		switch {
+		case jobNum > 0 && i == jobNum-1:
+			jobMarker = "+"
+		case jobNum > 0 && i == jobNum-2:
+			jobMarker = "-"
+		default:
+			jobMarker = " "
+		}
+
+		fmt.Fprintf(outputWriter, "[%d]%s %s%s &\n", j.jobNum, jobMarker, padString("Running", 24), strings.Join(parts, " "))
 	}
 	return nil
 }
