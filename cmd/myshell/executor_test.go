@@ -2,12 +2,31 @@ package main
 
 import (
 	"bytes"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
+
+type synchronizedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *synchronizedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *synchronizedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
+}
 
 func TestIsExecutable(t *testing.T) {
 	tempDir := t.TempDir()
@@ -112,7 +131,7 @@ func TestFindExecutables(t *testing.T) {
 	executables := findExecutables(paths)
 
 	// Verify builtins are correctly registered
-	expectedBuiltins := []builtin{Exit, Echo, Type, Pwd, Cd}
+	expectedBuiltins := []builtin{Exit, Echo, Type, Pwd, Cd, Jobs}
 	for _, b := range expectedBuiltins {
 		exec, ok := executables[string(b)]
 		if !ok {
@@ -259,14 +278,20 @@ func TestExecuteCommand(t *testing.T) {
 			}
 		})
 
-		var stdout, stderr bytes.Buffer
+		var stdout synchronizedBuffer
+		var stderr bytes.Buffer
+		shell := &Shell{
+			executables: map[string]executable{backgroundScript: {path: tempDir}},
+			stdout:      &stdout,
+			stderr:      &stderr,
+		}
 		executionDone := make(chan error, 1)
 		go func() {
 			err := executeCommand(cmdInput{
 				command:       backgroundScript,
 				args:          []string{releaseFile, completedFile},
 				backgroundCmd: true,
-			}, testShell(map[string]executable{backgroundScript: {path: tempDir}}, &stdout, &stderr))
+			}, shell)
 			executionDone <- err
 		}()
 
@@ -277,6 +302,21 @@ func TestExecuteCommand(t *testing.T) {
 			}
 		case <-time.After(time.Second):
 			t.Fatal("executeCommand did not return before the background script completed")
+		}
+		if shell.jobCount != 1 {
+			t.Errorf("jobCount = %d, want 1", shell.jobCount)
+		}
+		if len(shell.jobs) != 1 {
+			t.Fatalf("len(jobs) = %d, want 1", len(shell.jobs))
+		}
+		if got := shell.jobs[0]; got.command != backgroundScript || got.jobNum != 1 || got.pid <= 0 {
+			t.Errorf("job = %+v, want command %q, jobNum 1, and a positive pid", got, backgroundScript)
+		}
+		if got := shell.jobs[0].args; len(got) != 2 || got[0] != releaseFile || got[1] != completedFile {
+			t.Errorf("job args = %v, want [%q %q]", got, releaseFile, completedFile)
+		}
+		if got, want := stdout.String(), fmt.Sprintf("[1] %d\n", shell.jobs[0].pid); got != want {
+			t.Errorf("background job announcement = %q, want %q", got, want)
 		}
 
 		if _, err := os.Stat(completedFile); err == nil {

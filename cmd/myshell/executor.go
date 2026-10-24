@@ -113,7 +113,7 @@ func executeCommand(c cmdInput, s *Shell) (err error) {
 	}
 
 	if e.builtin {
-		if builtinErr := handleBuiltins(builtin(c.command), c.args, s.executables, stdoutWriter); builtinErr != nil {
+		if builtinErr := handleBuiltins(builtin(c.command), c.args, s, stdoutWriter); builtinErr != nil {
 			_, _ = fmt.Fprintln(stderrWriter, builtinErr.Error())
 		}
 	} else {
@@ -130,6 +130,7 @@ func executeCommand(c cmdInput, s *Shell) (err error) {
 			}
 			s.jobCount++
 			childPID := cmdExec.Process.Pid
+			s.jobs = append(s.jobs, job{command: c.command, args: c.args, pid: childPID, jobNum: s.jobCount})
 			fmt.Fprintf(s.stdout, "[%d] %d\n", s.jobCount, childPID)
 		} else {
 			err = cmdExec.Run()

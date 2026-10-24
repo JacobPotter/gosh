@@ -10,6 +10,13 @@ import (
 	"github.com/chzyer/readline"
 )
 
+type job struct {
+	command string
+	args    []string
+	pid     int
+	jobNum  int
+}
+
 // Shell represents the interactive shell session encapsulating I/O streams and executable cache.
 type Shell struct {
 	rl          *readline.Instance
@@ -18,6 +25,7 @@ type Shell struct {
 	stdout      io.Writer
 	stderr      io.Writer
 	jobCount    int
+	jobs        []job
 }
 
 // NewShell constructs a new Shell instance with the provided standard streams and initializes executable discovery.

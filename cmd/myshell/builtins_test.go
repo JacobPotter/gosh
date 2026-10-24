@@ -5,6 +5,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -80,6 +81,7 @@ func TestHandleBuiltins_Type(t *testing.T) {
 		"mycmd":  {builtin: false, path: "/usr/local/bin"},
 		"custom": {builtin: false, path: "/opt/bin"},
 	}
+	shell := &Shell{executables: executables}
 
 	tests := []struct {
 		name        string
@@ -113,7 +115,7 @@ func TestHandleBuiltins_Type(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var err error
 			out := captureStdout(t, func() {
-				err = handleBuiltins(Type, []string{tt.cmdArg}, executables, os.Stdout)
+				err = handleBuiltins(Type, []string{tt.cmdArg}, shell, os.Stdout)
 			})
 
 			if tt.wantErr {
@@ -279,13 +281,113 @@ func TestHandleBuiltins_NilWriter(t *testing.T) {
 		execs := map[string]executable{
 			"echo": {builtin: true},
 		}
-		err := handleBuiltins(Type, []string{"echo"}, execs, nil)
+		err := handleBuiltins(Type, []string{"echo"}, &Shell{executables: execs}, nil)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 	})
 	if out != "echo is a shell builtin\n" {
 		t.Errorf("got %q, want %q", out, "echo is a shell builtin\n")
+	}
+}
+
+func TestHandleBuiltins_Jobs(t *testing.T) {
+	var buf bytes.Buffer
+	shell := &Shell{jobs: []job{
+		{command: "first-command", args: []string{"--flag", "value"}, pid: 123, jobNum: 1},
+		{command: "second-command", pid: 456, jobNum: 2},
+	}}
+
+	err := handleBuiltins(Jobs, nil, shell, &buf)
+	if err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+
+	want := "[1]+ " + padString("Running", 24) + "first-command --flag value &\n" +
+		"[2]+ " + padString("Running", 24) + "second-command &\n"
+	if got := buf.String(); got != want {
+		t.Errorf("handleBuiltins(Jobs) output = %q, want %q", got, want)
+	}
+}
+
+func TestPadString(t *testing.T) {
+	tests := []struct {
+		name  string
+		s     string
+		width int
+		want  string
+	}{
+		{
+			name:  "right-pads shorter string",
+			s:     "Running",
+			width: 24,
+			want:  "Running" + strings.Repeat(" ", 17),
+		},
+		{
+			name:  "returns original when already at width",
+			s:     "abcdefghij",
+			width: 10,
+			want:  "abcdefghij",
+		},
+		{
+			name:  "returns original when longer than width",
+			s:     "abcdefghijk",
+			width: 10,
+			want:  "abcdefghijk",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := padString(tt.s, tt.width); got != tt.want {
+				t.Errorf("padString(%q, %d) = %q, want %q", tt.s, tt.width, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestExecuteJobs(t *testing.T) {
+	tests := []struct {
+		name string
+		jobs []job
+		want string
+	}{
+		{
+			name: "no jobs",
+			jobs: nil,
+			want: "",
+		},
+		{
+			name: "one job with args",
+			jobs: []job{{command: "sleep", args: []string{"10"}, pid: 42, jobNum: 1}},
+			want: "[1]+ " + padString("Running", 24) + "sleep 10 &\n",
+		},
+		{
+			name: "job without args",
+			jobs: []job{{command: "sleep", pid: 42, jobNum: 1}},
+			want: "[1]+ " + padString("Running", 24) + "sleep &\n",
+		},
+		{
+			name: "multiple jobs",
+			jobs: []job{
+				{command: "first", args: []string{"a", "b"}, pid: 42, jobNum: 1},
+				{command: "second", pid: 43, jobNum: 2},
+			},
+			want: "[1]+ " + padString("Running", 24) + "first a b &\n" +
+				"[2]+ " + padString("Running", 24) + "second &\n",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var buf bytes.Buffer
+			if err := executeJobs(&buf, tt.jobs); err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if got := buf.String(); got != tt.want {
+				t.Errorf("executeJobs() output = %q, want %q", got, tt.want)
+			}
+		})
 	}
 }
 
@@ -306,7 +408,7 @@ func TestHandleBuiltins_StreamRouting(t *testing.T) {
 		execs := map[string]executable{
 			"mycmd": {builtin: false, path: "/usr/bin"},
 		}
-		err := handleBuiltins(Type, []string{"mycmd"}, execs, &buf)
+		err := handleBuiltins(Type, []string{"mycmd"}, &Shell{executables: execs}, &buf)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -318,7 +420,7 @@ func TestHandleBuiltins_StreamRouting(t *testing.T) {
 	t.Run("Type does not write to outputWriter on error", func(t *testing.T) {
 		var buf bytes.Buffer
 		execs := map[string]executable{}
-		err := handleBuiltins(Type, []string{"unknowncmd"}, execs, &buf)
+		err := handleBuiltins(Type, []string{"unknowncmd"}, &Shell{executables: execs}, &buf)
 		if err == nil {
 			t.Fatalf("expected error, got nil")
 		}

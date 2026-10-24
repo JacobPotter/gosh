@@ -28,7 +28,7 @@ const (
 )
 
 // handleBuiltins routes execution of a builtin command to its specialized handler.
-func handleBuiltins(cmd builtin, args []string, executables map[string]executable, outputWriter io.Writer) error {
+func handleBuiltins(cmd builtin, args []string, shell *Shell, outputWriter io.Writer) error {
 	if outputWriter == nil {
 		outputWriter = os.Stdout
 	}
@@ -39,20 +39,35 @@ func handleBuiltins(cmd builtin, args []string, executables map[string]executabl
 	case Exit:
 		return executeExit(args)
 	case Type:
-		return executeType(args, executables, outputWriter)
+		return executeType(args, shell.executables, outputWriter)
 	case Pwd:
 		return executePwd(outputWriter)
 	case Cd:
 		return executeCd(args)
 	case Jobs:
-		return executeJobs(outputWriter)
+		return executeJobs(outputWriter, shell.jobs)
 	default:
 		return nil
 	}
 }
 
-func executeJobs(_ io.Writer) error {
+func executeJobs(outputWriter io.Writer, jobs []job) error {
+	for _, j := range jobs {
+		parts := make([]string, 0, 1+len(j.args))
+		if j.command != "" {
+			parts = append(parts, j.command)
+		}
+		parts = append(parts, j.args...)
+		fmt.Fprintf(outputWriter, "[%d]+ %s%s &\n", j.jobNum, padString("Running", 24), strings.Join(parts, " "))
+	}
 	return nil
+}
+
+func padString(s string, width int) string {
+	if len(s) >= width {
+		return s
+	}
+	return fmt.Sprintf("%-*s", width, s)
 }
 
 // executeEcho writes the supplied arguments joined by spaces followed by a newline to outputWriter.
