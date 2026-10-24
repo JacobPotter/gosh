@@ -6,6 +6,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestIsExecutable(t *testing.T) {
@@ -155,6 +156,10 @@ func TestFindExecutables(t *testing.T) {
 	}
 }
 
+func testShell(execs map[string]executable, stdout, stderr *bytes.Buffer) *Shell {
+	return &Shell{executables: execs, stdout: stdout, stderr: stderr}
+}
+
 func TestExecuteCommand(t *testing.T) {
 	tempDir := t.TempDir()
 
@@ -172,7 +177,7 @@ func TestExecuteCommand(t *testing.T) {
 
 	t.Run("Empty command does nothing", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
-		err := executeCommand(cmdInput{}, execs, &stdout, &stderr)
+		err := executeCommand(cmdInput{}, testShell(execs, &stdout, &stderr))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -183,12 +188,108 @@ func TestExecuteCommand(t *testing.T) {
 
 	t.Run("Unknown command prints not found to stderr", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
-		err := executeCommand(cmdInput{command: "nonexistent"}, execs, &stdout, &stderr)
+		err := executeCommand(cmdInput{command: "nonexistent"}, testShell(execs, &stdout, &stderr))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
 		if !strings.Contains(stderr.String(), "nonexistent: not found") {
 			t.Errorf("expected not found message, got %q", stderr.String())
+		}
+	})
+
+	t.Run("Builtin runs synchronously when background flag is set", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		err := executeCommand(cmdInput{
+			command:       "echo",
+			args:          []string{"background builtin"},
+			backgroundCmd: true,
+		}, testShell(execs, &stdout, &stderr))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got, want := stdout.String(), "background builtin\n"; got != want {
+			t.Errorf("stdout = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("External command runs to completion in foreground", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		err := executeCommand(cmdInput{command: dummyScript}, testShell(map[string]executable{dummyScript: {path: tempDir}}, &stdout, &stderr))
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if got, want := stdout.String(), "script output\n"; got != want {
+			t.Errorf("stdout = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("External background command returns before completion", func(t *testing.T) {
+		backgroundScript := filepath.Join(tempDir, "background_script")
+		if err := os.WriteFile(backgroundScript, []byte("#!/bin/sh\nwhile [ ! -e \"$1\" ]; do sleep 0.01; done\nprintf completed > \"$2\"\n"), 0755); err != nil {
+			t.Fatalf("failed to create background script: %v", err)
+		}
+
+		releaseFile := filepath.Join(tempDir, "release_background")
+		completedFile := filepath.Join(tempDir, "background_completed")
+		waitForCompletion := func() bool {
+			deadline := time.NewTimer(time.Second)
+			defer deadline.Stop()
+			ticker := time.NewTicker(10 * time.Millisecond)
+			defer ticker.Stop()
+			for {
+				if _, err := os.Stat(completedFile); err == nil {
+					return true
+				} else if !os.IsNotExist(err) {
+					return false
+				}
+				select {
+				case <-ticker.C:
+				case <-deadline.C:
+					return false
+				}
+			}
+		}
+		t.Cleanup(func() {
+			if err := os.WriteFile(releaseFile, []byte("release"), 0600); err != nil {
+				t.Errorf("failed to release background script during cleanup: %v", err)
+				return
+			}
+			if !waitForCompletion() {
+				t.Errorf("background script did not finish during cleanup")
+			}
+		})
+
+		var stdout, stderr bytes.Buffer
+		executionDone := make(chan error, 1)
+		go func() {
+			err := executeCommand(cmdInput{
+				command:       backgroundScript,
+				args:          []string{releaseFile, completedFile},
+				backgroundCmd: true,
+			}, testShell(map[string]executable{backgroundScript: {path: tempDir}}, &stdout, &stderr))
+			executionDone <- err
+		}()
+
+		select {
+		case err := <-executionDone:
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+		case <-time.After(time.Second):
+			t.Fatal("executeCommand did not return before the background script completed")
+		}
+
+		if _, err := os.Stat(completedFile); err == nil {
+			t.Fatal("background script completed before it was released")
+		} else if !os.IsNotExist(err) {
+			t.Fatalf("failed to check background completion: %v", err)
+		}
+
+		if err := os.WriteFile(releaseFile, []byte("release"), 0600); err != nil {
+			t.Fatalf("failed to release background script: %v", err)
+		}
+		if !waitForCompletion() {
+			t.Fatal("background script did not finish after it was released")
 		}
 	})
 
@@ -200,7 +301,7 @@ func TestExecuteCommand(t *testing.T) {
 			args:               []string{"hello", "redirect"},
 			redirectedStdout:   true,
 			redirectedFileName: outFile,
-		}, execs, &stdout, &stderr)
+		}, testShell(execs, &stdout, &stderr))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -222,7 +323,7 @@ func TestExecuteCommand(t *testing.T) {
 			args:               []string{},
 			redirectedStdout:   true,
 			redirectedFileName: outFile,
-		}, map[string]executable{dummyScript: {builtin: false, path: tempDir}}, &stdout, &stderr)
+		}, testShell(map[string]executable{dummyScript: {builtin: false, path: tempDir}}, &stdout, &stderr))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -244,7 +345,7 @@ func TestExecuteCommand(t *testing.T) {
 			args:               []string{"fail"},
 			redirectedStdout:   true,
 			redirectedFileName: invalidFile,
-		}, execs, &stdout, &stderr)
+		}, testShell(execs, &stdout, &stderr))
 		if err == nil {
 			t.Fatalf("expected error creating file in nonexistent directory, got nil")
 		}
@@ -265,7 +366,7 @@ func TestExecuteCommand(t *testing.T) {
 			args:               []string{"new", "content"},
 			redirectedStdout:   true,
 			redirectedFileName: existingFile,
-		}, execs, &stdout, &stderr)
+		}, testShell(execs, &stdout, &stderr))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -291,7 +392,7 @@ func TestExecuteCommand(t *testing.T) {
 			args:               []string{},
 			redirectedStdout:   true,
 			redirectedFileName: existingFile,
-		}, map[string]executable{dummyScript: {builtin: false, path: tempDir}}, &stdout, &stderr)
+		}, testShell(map[string]executable{dummyScript: {builtin: false, path: tempDir}}, &stdout, &stderr))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -317,7 +418,7 @@ func TestExecuteCommand(t *testing.T) {
 			args:               []string{"/nonexistent/directory/path/12345"},
 			redirectedStderr:   true,
 			redirectedFileName: existingFile,
-		}, execs, &stdout, &stderr)
+		}, testShell(execs, &stdout, &stderr))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -360,7 +461,7 @@ func TestExecuteCommand_AppendRedirection(t *testing.T) {
 			redirectedStdout:   true,
 			redirectAppend:     true,
 			redirectedFileName: outFile,
-		}, execs, &stdout, &stderr)
+		}, testShell(execs, &stdout, &stderr))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -386,7 +487,7 @@ func TestExecuteCommand_AppendRedirection(t *testing.T) {
 				redirectedStdout:   true,
 				redirectAppend:     true,
 				redirectedFileName: outFile,
-			}, execs, &stdout, &stderr)
+			}, testShell(execs, &stdout, &stderr))
 			if err != nil {
 				t.Fatalf("unexpected error appending %q: %v", word, err)
 			}
@@ -415,7 +516,7 @@ func TestExecuteCommand_AppendRedirection(t *testing.T) {
 			redirectedStdout:   true,
 			redirectAppend:     true,
 			redirectedFileName: outFile,
-		}, map[string]executable{dummyScript: {builtin: false, path: tempDir}}, &stdout, &stderr)
+		}, testShell(map[string]executable{dummyScript: {builtin: false, path: tempDir}}, &stdout, &stderr))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -443,7 +544,7 @@ func TestExecuteCommand_AppendRedirection(t *testing.T) {
 			redirectedStderr:   true,
 			redirectAppend:     true,
 			redirectedFileName: outFile,
-		}, execs, &stdout, &stderr)
+		}, testShell(execs, &stdout, &stderr))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -471,7 +572,7 @@ func TestExecuteCommand_AppendRedirection(t *testing.T) {
 			redirectedStdout:   true,
 			redirectAppend:     true,
 			redirectedFileName: outFile,
-		}, execs, &stdout, &stderr)
+		}, testShell(execs, &stdout, &stderr))
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}

@@ -17,6 +17,7 @@ type Shell struct {
 	executables map[string]executable
 	stdout      io.Writer
 	stderr      io.Writer
+	jobCount    int
 }
 
 // NewShell constructs a new Shell instance with the provided standard streams and initializes executable discovery.
@@ -121,6 +122,7 @@ func (s *Shell) Run() error {
 			continue
 		}
 
-		_ = executeCommand(c, s.executables, s.stdout, s.stderr)
+		_ = executeCommand(c, s)
+
 	}
 }

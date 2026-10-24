@@ -2,10 +2,10 @@ package main
 
 import (
 	"fmt"
-	"io"
 	"io/fs"
 	"os"
 	"os/exec"
+	"syscall"
 )
 
 // executable represents a resolvable shell executable, either a shell builtin or binary on disk.
@@ -73,23 +73,22 @@ func isExecutable(entry fs.DirEntry) (bool, error) {
 
 // executeCommand runs a parsed command (either builtin or external binary),
 // setting up any requested stdout or stderr file redirections safely.
-func executeCommand(c cmdInput, executables map[string]executable, defaultStdout, defaultStderr io.Writer) error {
+func executeCommand(c cmdInput, s *Shell) (err error) {
 	if c.command == "" {
 		return nil
 	}
 
-	e, ok := executables[c.command]
+	e, ok := s.executables[c.command]
 	if !ok {
-		_, _ = fmt.Fprintf(defaultStderr, "%s: not found\n", c.command)
+		_, _ = fmt.Fprintf(s.stderr, "%s: not found\n", c.command)
 		return nil
 	}
 
-	stdoutWriter := defaultStdout
-	stderrWriter := defaultStderr
+	stdoutWriter := s.stdout
+	stderrWriter := s.stderr
 	var redirectFile *os.File
 
 	if c.redirectedStdout || c.redirectedStderr {
-		var err error
 		flags := os.O_CREATE | os.O_WRONLY
 		if c.redirectAppend {
 			flags |= os.O_APPEND
@@ -100,7 +99,7 @@ func executeCommand(c cmdInput, executables map[string]executable, defaultStdout
 		// correct output redirection semantics while maintaining standard permissions.
 		redirectFile, err = os.OpenFile(c.redirectedFileName, flags, 0644)
 		if err != nil {
-			_, _ = fmt.Fprintf(defaultStderr, "Error creating file %s: %s\n", c.redirectedFileName, err.Error())
+			_, _ = fmt.Fprintf(s.stderr, "Error creating file %s: %s\n", c.redirectedFileName, err.Error())
 			return err
 		}
 		defer func() { _ = redirectFile.Close() }()
@@ -114,15 +113,31 @@ func executeCommand(c cmdInput, executables map[string]executable, defaultStdout
 	}
 
 	if e.builtin {
-		if err := handleBuiltins(builtin(c.command), c.args, executables, stdoutWriter); err != nil {
-			_, _ = fmt.Fprintln(stderrWriter, err.Error())
+		if builtinErr := handleBuiltins(builtin(c.command), c.args, s.executables, stdoutWriter); builtinErr != nil {
+			_, _ = fmt.Fprintln(stderrWriter, builtinErr.Error())
 		}
 	} else {
 		cmdExec := exec.Command(c.command, c.args...)
 		cmdExec.Stdout = stdoutWriter
 		cmdExec.Stderr = stderrWriter
-		_ = cmdExec.Run()
+		if c.backgroundCmd {
+			cmdExec.SysProcAttr = &syscall.SysProcAttr{
+				Setsid: true,
+			}
+			err = cmdExec.Start()
+			if err != nil {
+				return err
+			}
+			s.jobCount++
+			childPID := cmdExec.Process.Pid
+			fmt.Fprintf(s.stdout, "[%d] %d\n", s.jobCount, childPID)
+		} else {
+			err = cmdExec.Run()
+			if err != nil {
+				return err
+			}
+		}
 	}
 
-	return nil
+	return err
 }

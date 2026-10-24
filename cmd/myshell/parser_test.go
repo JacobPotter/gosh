@@ -132,6 +132,36 @@ func TestTokenizeInput(t *testing.T) {
 			want:     cmdInput{command: "grep", args: []string{"-r", "error", "/var/log/syslog", "--color=auto"}},
 		},
 		{
+			name:     "background command with space before ampersand",
+			cmdInput: "sleep 5 &",
+			want:     cmdInput{command: "sleep", args: []string{"5"}, backgroundCmd: true},
+		},
+		{
+			name:     "background command without space before ampersand",
+			cmdInput: "sleep 5&",
+			want:     cmdInput{command: "sleep", args: []string{"5"}, backgroundCmd: true},
+		},
+		{
+			name:     "ampersand inside single quotes",
+			cmdInput: "echo '&'",
+			want:     cmdInput{command: "echo", args: []string{"&"}},
+		},
+		{
+			name:     "ampersand inside double quotes",
+			cmdInput: `echo "&"`,
+			want:     cmdInput{command: "echo", args: []string{"&"}},
+		},
+		{
+			name:     "escaped ampersand",
+			cmdInput: `echo \&`,
+			want:     cmdInput{command: "echo", args: []string{"&"}},
+		},
+		{
+			name:     "background command with stdout redirection",
+			cmdInput: "echo hi > out.txt &",
+			want:     cmdInput{command: "echo", args: []string{"hi"}, redirectedStdout: true, redirectedFileName: "out.txt", backgroundCmd: true},
+		},
+		{
 			name:     "redirect output with space",
 			cmdInput: "echo hello > output.txt",
 			want:     cmdInput{command: "echo", args: []string{"hello"}, redirectedStdout: true, redirectedFileName: "output.txt"},

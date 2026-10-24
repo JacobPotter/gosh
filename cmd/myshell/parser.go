@@ -10,6 +10,7 @@ type cmdInput struct {
 	redirectedStderr   bool
 	redirectAppend     bool
 	redirectedFileName string
+	backgroundCmd      bool
 }
 
 // tokenizeInput parses a raw shell command line string into a structured cmdInput.
@@ -53,6 +54,9 @@ func tokenizeInput(cmdString string) cmdInput {
 			}
 		case r == '\\' && !inSingleQuotes:
 			escaped = true
+		case r == '&' && !inDoubleQuotes && !inSingleQuotes:
+			result.backgroundCmd = true
+			continue
 		case r == '>' && !inSingleQuotes && !inDoubleQuotes:
 			appendRedirect := i+1 < len(runes) && runes[i+1] == '>'
 			if appendRedirect {
