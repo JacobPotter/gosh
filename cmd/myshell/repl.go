@@ -4,6 +4,7 @@ import (
 	"errors"
 	"io"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strings"
 
@@ -15,6 +16,24 @@ type job struct {
 	args    []string
 	pid     int
 	jobNum  int
+	cmd     *exec.Cmd
+	// done receives the result of cmd.Wait and is then closed by the background reaper goroutine,
+	// so it reports completion on every receive rather than only to the first receiver.
+	done chan error
+}
+
+// finished reports whether the job's process has exited. When a done channel is present it is
+// used as the source of truth, since cmd.ProcessState is written concurrently by the reaper goroutine.
+func (j job) finished() bool {
+	if j.done != nil {
+		select {
+		case <-j.done:
+			return true
+		default:
+			return false
+		}
+	}
+	return j.cmd != nil && j.cmd.ProcessState != nil && j.cmd.ProcessState.Exited()
 }
 
 // Shell represents the interactive shell session encapsulating I/O streams and executable cache.

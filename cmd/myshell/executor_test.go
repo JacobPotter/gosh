@@ -315,6 +315,20 @@ func TestExecuteCommand(t *testing.T) {
 		if got := shell.jobs[0].args; len(got) != 2 || got[0] != releaseFile || got[1] != completedFile {
 			t.Errorf("job args = %v, want [%q %q]", got, releaseFile, completedFile)
 		}
+		if got := shell.jobs[0].cmd; got == nil || got.Process == nil || got.Process.Pid != shell.jobs[0].pid {
+			t.Errorf("job cmd = %+v, want a started *exec.Cmd whose process pid matches %d", got, shell.jobs[0].pid)
+		}
+		if shell.jobs[0].done == nil {
+			t.Fatal("job done channel is nil, want a channel closed by the background reaper goroutine")
+		}
+		select {
+		case <-shell.jobs[0].done:
+			t.Error("job done channel is already closed while the background job is still running")
+		default:
+		}
+		if shell.jobs[0].finished() {
+			t.Error("job.finished() = true, want false while the background job is still running")
+		}
 		if got, want := stdout.String(), fmt.Sprintf("[1] %d\n", shell.jobs[0].pid); got != want {
 			t.Errorf("background job announcement = %q, want %q", got, want)
 		}
@@ -330,6 +344,17 @@ func TestExecuteCommand(t *testing.T) {
 		}
 		if !waitForCompletion() {
 			t.Fatal("background script did not finish after it was released")
+		}
+		select {
+		case <-shell.jobs[0].done:
+		case <-time.After(time.Second):
+			t.Fatal("job done channel was not closed after the background job exited")
+		}
+		if !shell.jobs[0].finished() {
+			t.Error("job.finished() = false, want true after the background job exited")
+		}
+		if got := shell.jobs[0].cmd.ProcessState; got == nil || !got.Exited() {
+			t.Errorf("job cmd ProcessState = %+v, want an exited state after the reaper goroutine waited on the process", got)
 		}
 	})
 

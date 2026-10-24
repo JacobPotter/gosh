@@ -128,9 +128,17 @@ func executeCommand(c cmdInput, s *Shell) (err error) {
 			if err != nil {
 				return err
 			}
+			// Reap the child in the background so it does not linger as a zombie. The Wait result is
+			// buffered and the channel is then closed so the job state can be checked any number of
+			// times without racing with Wait and without the reaper blocking on a receiver.
+			done := make(chan error, 1)
+			go func() {
+				defer close(done)
+				done <- cmdExec.Wait()
+			}()
 			s.jobCount++
 			childPID := cmdExec.Process.Pid
-			s.jobs = append(s.jobs, job{command: c.command, args: c.args, pid: childPID, jobNum: s.jobCount})
+			s.jobs = append(s.jobs, job{command: c.command, args: c.args, pid: childPID, jobNum: s.jobCount, cmd: cmdExec, done: done})
 			fmt.Fprintf(s.stdout, "[%d] %d\n", s.jobCount, childPID)
 		} else {
 			err = cmdExec.Run()
