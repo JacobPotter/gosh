@@ -62,6 +62,7 @@ func (s *Shell) reapAndPrintJobs(w io.Writer, showRunning bool) {
 	}
 	jobsSnapshot := s.jobs
 	finished := s.reapJobs()
+	s.jobCount = len(s.jobs)
 	doneMap := make(map[int]bool, len(finished))
 	for _, j := range finished {
 		doneMap[j.jobNum] = true
