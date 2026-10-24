@@ -569,6 +569,76 @@ func TestExecuteJobs_NilShell(t *testing.T) {
 	}
 }
 
+func TestReapJobs(t *testing.T) {
+	tests := []struct {
+		name          string
+		jobs          []job
+		wantFinished  []int
+		wantRemaining []int
+	}{
+		{
+			name:          "no jobs",
+			jobs:          nil,
+			wantFinished:  nil,
+			wantRemaining: nil,
+		},
+		{
+			name: "all running leaves jobs unchanged",
+			jobs: []job{
+				{command: "detached", pid: 42, jobNum: 1},
+				{command: "sleep", pid: 43, jobNum: 2, cmd: runningCmd(t)},
+				{command: "pending", pid: 44, jobNum: 3, cmd: finishedCmd(t), done: make(chan error)},
+			},
+			wantFinished:  nil,
+			wantRemaining: []int{1, 2, 3},
+		},
+		{
+			name: "all finished empties jobs",
+			jobs: []job{
+				{command: "first", pid: 42, jobNum: 1, cmd: finishedCmd(t)},
+				{command: "second", pid: 43, jobNum: 2, done: closedDone()},
+			},
+			wantFinished:  []int{1, 2},
+			wantRemaining: nil,
+		},
+		{
+			name: "finished job in the middle is removed and order is preserved",
+			jobs: []job{
+				{command: "first", pid: 42, jobNum: 1, cmd: runningCmd(t)},
+				{command: "second", pid: 43, jobNum: 2, cmd: finishedCmd(t)},
+				{command: "third", pid: 44, jobNum: 3, cmd: runningCmd(t)},
+			},
+			wantFinished:  []int{2},
+			wantRemaining: []int{1, 3},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			shell := &Shell{jobs: tt.jobs}
+
+			finished := shell.reapJobs()
+			if got := jobNums(finished); !equalInts(got, tt.wantFinished) {
+				t.Errorf("reapJobs() returned jobs = %v, want %v", got, tt.wantFinished)
+			}
+			if tt.wantFinished == nil && finished != nil {
+				t.Errorf("reapJobs() = %v, want nil when nothing finished", finished)
+			}
+			if got := jobNums(shell.jobs); !equalInts(got, tt.wantRemaining) {
+				t.Errorf("shell.jobs after reapJobs() = %v, want %v", got, tt.wantRemaining)
+			}
+
+			// A repeated call finds nothing new to reap and leaves the remaining jobs untouched.
+			if again := shell.reapJobs(); again != nil {
+				t.Errorf("second reapJobs() = %v, want nil", jobNums(again))
+			}
+			if got := jobNums(shell.jobs); !equalInts(got, tt.wantRemaining) {
+				t.Errorf("shell.jobs after second reapJobs() = %v, want %v", got, tt.wantRemaining)
+			}
+		})
+	}
+}
+
 func TestHandleBuiltins_StreamRouting(t *testing.T) {
 	t.Run("Echo writes to custom outputWriter", func(t *testing.T) {
 		var buf bytes.Buffer

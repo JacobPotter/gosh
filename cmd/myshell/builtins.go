@@ -51,50 +51,13 @@ func handleBuiltins(cmd builtin, args []string, shell *Shell, outputWriter io.Wr
 	}
 }
 
-// executeJobs lists every job currently tracked by the shell (running and finished) and then
-// removes the finished ones from shell.jobs, so a completed job is reported as Done exactly once.
-// Job markers (+/-) are computed over the full list before pruning; the order of the remaining
-// jobs is preserved.
+// executeJobs lists every job currently tracked by the shell (running and finished).
+// It delegates directly to shell.reapAndPrintJobs.
 func executeJobs(outputWriter io.Writer, shell *Shell) error {
 	if shell == nil {
 		return errors.New("shell is nil")
 	}
-	jobs := shell.jobs
-	jobNum := len(jobs)
-	remaining := jobs[:0]
-
-	for i, j := range jobs {
-		parts := make([]string, 0, 1+len(j.args))
-		if j.command != "" {
-			parts = append(parts, j.command)
-		}
-		parts = append(parts, j.args...)
-
-		var jobMarker string
-
-		switch {
-		case jobNum > 0 && i == jobNum-1:
-			jobMarker = "+"
-		case jobNum > 0 && i == jobNum-2:
-			jobMarker = "-"
-		default:
-			jobMarker = " "
-		}
-
-		finished := j.finished()
-		var jobState string
-		if finished {
-			jobState = "Done"
-		} else {
-			jobState = "Running"
-			remaining = append(remaining, j)
-
-		}
-
-		fmt.Fprintf(outputWriter, "[%d]%s %s%s \n", j.jobNum, jobMarker, padString(jobState, 24), strings.Join(parts, " "))
-
-	}
-	shell.jobs = remaining
+	shell.reapAndPrintJobs(outputWriter, true)
 	return nil
 }
 

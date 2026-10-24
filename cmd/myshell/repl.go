@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"os/exec"
@@ -34,6 +35,60 @@ func (j job) finished() bool {
 		}
 	}
 	return j.cmd != nil && j.cmd.ProcessState != nil && j.cmd.ProcessState.Exited()
+}
+
+// reapJobs removes every finished job from s.jobs, preserving the order of the jobs that are
+// still running, and returns the finished jobs in their original order. It evaluates each job's
+// finished() exactly once. Returns nil when nothing finished.
+func (s *Shell) reapJobs() []job {
+	var finished []job
+	remaining := make([]job, 0, len(s.jobs))
+	for _, j := range s.jobs {
+		if j.finished() {
+			finished = append(finished, j)
+		} else {
+			remaining = append(remaining, j)
+		}
+	}
+	s.jobs = remaining
+	return finished
+}
+
+// reapAndPrintJobs reaps finished jobs from s.jobs and prints all tracked jobs
+// (both Running and newly finished Done jobs) to the provided writer in job table format.
+func (s *Shell) reapAndPrintJobs(w io.Writer, showRunning bool) {
+	if len(s.jobs) == 0 {
+		return
+	}
+	jobsSnapshot := s.jobs
+	finished := s.reapJobs()
+	doneMap := make(map[int]bool, len(finished))
+	for _, j := range finished {
+		doneMap[j.jobNum] = true
+	}
+	total := len(jobsSnapshot)
+	for i, j := range jobsSnapshot {
+		marker := " "
+		switch {
+		case total > 0 && i == total-1:
+			marker = "+"
+		case total > 0 && i == total-2:
+			marker = "-"
+		}
+		parts := make([]string, 0, 1+len(j.args))
+		if j.command != "" {
+			parts = append(parts, j.command)
+		}
+		parts = append(parts, j.args...)
+		jobState := "Running"
+		if doneMap[j.jobNum] {
+			jobState = "Done"
+		}
+		if !showRunning && jobState == "Running" {
+			continue
+		}
+		fmt.Fprintf(w, "[%d]%s %s%s \n", j.jobNum, marker, padString(jobState, 24), strings.Join(parts, " "))
+	}
 }
 
 // Shell represents the interactive shell session encapsulating I/O streams and executable cache.
@@ -128,6 +183,7 @@ func (s *Shell) Run() error {
 	}
 
 	for {
+		s.reapAndPrintJobs(s.stdout, false)
 		line, err := s.rl.Readline()
 		if err != nil {
 			if errors.Is(err, readline.ErrInterrupt) {
