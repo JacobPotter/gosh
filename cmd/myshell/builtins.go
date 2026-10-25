@@ -29,25 +29,35 @@ const (
 	Complete builtin = "complete"
 )
 
+var builtins = []builtin{
+	Exit,
+	Echo,
+	Type,
+	Pwd,
+	Cd,
+	Jobs,
+	Complete,
+}
+
 // handleBuiltins routes execution of a builtin command to its specialized handler.
-func handleBuiltins(cmd builtin, args []string, shell *Shell, outputWriter io.Writer) error {
+func (s *Shell) handleBuiltins(cmd builtin, args []string, outputWriter io.Writer) error {
 	if outputWriter == nil {
 		outputWriter = os.Stdout
 	}
 
 	switch cmd {
 	case Echo:
-		return executeEcho(args, outputWriter)
+		return s.executeEcho(args, outputWriter)
 	case Exit:
-		return executeExit(args)
+		return s.executeExit(args)
 	case Type:
-		return executeType(args, shell.executables, outputWriter)
+		return s.executeType(args, outputWriter)
 	case Pwd:
-		return executePwd(outputWriter)
+		return s.executePwd(outputWriter)
 	case Cd:
-		return executeCd(args)
+		return s.executeCd(args)
 	case Jobs:
-		return executeJobs(outputWriter, shell)
+		return s.executeJobs(outputWriter)
 	case Complete:
 		return nil
 	default:
@@ -55,32 +65,15 @@ func handleBuiltins(cmd builtin, args []string, shell *Shell, outputWriter io.Wr
 	}
 }
 
-// executeJobs lists every job currently tracked by the shell (running and finished).
-// It delegates directly to shell.reapAndPrintJobs.
-func executeJobs(outputWriter io.Writer, shell *Shell) error {
-	if shell == nil {
-		return errors.New("shell is nil")
-	}
-	shell.reapAndPrintJobs(outputWriter, true)
-	return nil
-}
-
-func padString(s string, width int) string {
-	if len(s) >= width {
-		return s
-	}
-	return fmt.Sprintf("%-*s", width, s)
-}
-
 // executeEcho writes the supplied arguments joined by spaces followed by a newline to outputWriter.
-func executeEcho(args []string, outputWriter io.Writer) error {
+func (s *Shell) executeEcho(args []string, outputWriter io.Writer) error {
 	str := strings.Join(args, " ")
 	_, err := fmt.Fprintln(outputWriter, str)
 	return err
 }
 
 // executeExit terminates the process with the specified integer exit code, defaulting to 0.
-func executeExit(args []string) error {
+func (s *Shell) executeExit(args []string) error {
 	if len(args) == 0 {
 		os.Exit(0)
 	}
@@ -93,12 +86,12 @@ func executeExit(args []string) error {
 }
 
 // executeType describes how a command name is resolved (builtin, external path, or not found).
-func executeType(args []string, executables map[string]executable, outputWriter io.Writer) error {
+func (s *Shell) executeType(args []string, outputWriter io.Writer) error {
 	if len(args) == 0 {
 		return errors.New("type: missing operand")
 	}
 	cmdName := args[0]
-	if e, ok := executables[cmdName]; ok {
+	if e, ok := s.executables[cmdName]; ok {
 		if e.builtin {
 			_, err := fmt.Fprintf(outputWriter, "%s is a shell builtin\n", cmdName)
 			return err
@@ -110,7 +103,7 @@ func executeType(args []string, executables map[string]executable, outputWriter 
 }
 
 // executePwd writes the current working directory followed by a newline to outputWriter.
-func executePwd(outputWriter io.Writer) error {
+func (s *Shell) executePwd(outputWriter io.Writer) error {
 	path, err := os.Getwd()
 	if err != nil {
 		return err
@@ -120,7 +113,7 @@ func executePwd(outputWriter io.Writer) error {
 }
 
 // executeCd changes the working directory, supporting tilde (~) expansion for the user's HOME.
-func executeCd(args []string) error {
+func (s *Shell) executeCd(args []string) error {
 	if len(args) == 0 {
 		return nil
 	}
@@ -134,4 +127,21 @@ func executeCd(args []string) error {
 		return fmt.Errorf("cd: %s: No such file or directory", path)
 	}
 	return nil
+}
+
+// executeJobs lists every job currently tracked by the shell (running and finished).
+// It delegates directly to s.reapAndPrintJobs.
+func (s *Shell) executeJobs(outputWriter io.Writer) error {
+	if s == nil {
+		return errors.New("shell is nil")
+	}
+	s.reapAndPrintJobs(outputWriter, true)
+	return nil
+}
+
+func padString(s string, width int) string {
+	if len(s) >= width {
+		return s
+	}
+	return fmt.Sprintf("%-*s", width, s)
 }

@@ -93,7 +93,7 @@ func TestHandleBuiltins_Echo(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var err error
 			out := captureStdout(t, func() {
-				err = handleBuiltins(Echo, tt.args, nil, os.Stdout)
+				err = (&Shell{}).handleBuiltins(Echo, tt.args, os.Stdout)
 			})
 
 			if err != nil {
@@ -147,7 +147,7 @@ func TestHandleBuiltins_Type(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var err error
 			out := captureStdout(t, func() {
-				err = handleBuiltins(Type, []string{tt.cmdArg}, shell, os.Stdout)
+				err = shell.handleBuiltins(Type, []string{tt.cmdArg}, os.Stdout)
 			})
 
 			if tt.wantErr {
@@ -177,7 +177,7 @@ func TestHandleBuiltins_Pwd(t *testing.T) {
 
 	var handleErr error
 	out := captureStdout(t, func() {
-		handleErr = handleBuiltins(Pwd, []string{}, nil, os.Stdout)
+		handleErr = (&Shell{}).handleBuiltins(Pwd, []string{}, os.Stdout)
 	})
 
 	if handleErr != nil {
@@ -198,7 +198,7 @@ func TestHandleBuiltins_Cd(t *testing.T) {
 
 	t.Run("Cd with no arguments", func(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chdir(origDir) })
-		err := handleBuiltins(Cd, []string{}, nil, os.Stdout)
+		err := (&Shell{}).handleBuiltins(Cd, []string{}, os.Stdout)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -216,7 +216,7 @@ func TestHandleBuiltins_Cd(t *testing.T) {
 			t.Fatalf("failed to eval symlink for tempDir: %v", err)
 		}
 
-		err = handleBuiltins(Cd, []string{tempDir}, nil, os.Stdout)
+		err = (&Shell{}).handleBuiltins(Cd, []string{tempDir}, os.Stdout)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -244,7 +244,7 @@ func TestHandleBuiltins_Cd(t *testing.T) {
 		}
 		t.Setenv("HOME", homeDir)
 
-		err = handleBuiltins(Cd, []string{"~"}, nil, os.Stdout)
+		err = (&Shell{}).handleBuiltins(Cd, []string{"~"}, os.Stdout)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -267,7 +267,7 @@ func TestHandleBuiltins_Cd(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chdir(origDir) })
 		nonExistentPath := filepath.Join(t.TempDir(), "non_existent_folder")
 
-		err := handleBuiltins(Cd, []string{nonExistentPath}, nil, os.Stdout)
+		err := (&Shell{}).handleBuiltins(Cd, []string{nonExistentPath}, os.Stdout)
 		if err == nil {
 			t.Fatalf("expected error for non-existent directory, got nil")
 		}
@@ -280,7 +280,7 @@ func TestHandleBuiltins_Cd(t *testing.T) {
 }
 
 func TestHandleBuiltins_Exit_InvalidCode(t *testing.T) {
-	err := handleBuiltins(Exit, []string{"not_a_number"}, nil, os.Stdout)
+	err := (&Shell{}).handleBuiltins(Exit, []string{"not_a_number"}, os.Stdout)
 	if err == nil {
 		t.Fatalf("expected error for non-integer exit code, got nil")
 	}
@@ -292,7 +292,7 @@ func TestHandleBuiltins_Exit_InvalidCode(t *testing.T) {
 }
 
 func TestHandleBuiltins_Default(t *testing.T) {
-	err := handleBuiltins("unsupported_cmd", []string{"arg"}, nil, os.Stdout)
+	err := (&Shell{}).handleBuiltins("unsupported_cmd", []string{"arg"}, os.Stdout)
 	if err != nil {
 		t.Errorf("expected nil error for default/unknown builtin enum, got: %v", err)
 	}
@@ -300,7 +300,7 @@ func TestHandleBuiltins_Default(t *testing.T) {
 
 func TestHandleBuiltins_NilWriter(t *testing.T) {
 	out := captureStdout(t, func() {
-		err := handleBuiltins(Echo, []string{"hello", "world"}, nil, nil)
+		err := (&Shell{}).handleBuiltins(Echo, []string{"hello", "world"}, nil)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -313,7 +313,7 @@ func TestHandleBuiltins_NilWriter(t *testing.T) {
 		execs := map[string]executable{
 			"echo": {builtin: true},
 		}
-		err := handleBuiltins(Type, []string{"echo"}, &Shell{executables: execs}, nil)
+		err := (&Shell{executables: execs}).handleBuiltins(Type, []string{"echo"}, nil)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -330,7 +330,7 @@ func TestHandleBuiltins_Jobs(t *testing.T) {
 		{command: "second-command", pid: 456, jobNum: 2},
 	}}
 
-	err := handleBuiltins(Jobs, nil, shell, &buf)
+	err := shell.handleBuiltins(Jobs, nil, &buf)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -349,7 +349,7 @@ func TestHandleBuiltins_Jobs_State(t *testing.T) {
 		{command: "running", pid: 2, jobNum: 2, cmd: runningCmd(t)},
 	}}
 
-	err := handleBuiltins(Jobs, nil, shell, &buf)
+	err := shell.handleBuiltins(Jobs, nil, &buf)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -366,7 +366,7 @@ func TestHandleBuiltins_Jobs_State(t *testing.T) {
 	}
 
 	buf.Reset()
-	if err := handleBuiltins(Jobs, nil, shell, &buf); err != nil {
+	if err := shell.handleBuiltins(Jobs, nil, &buf); err != nil {
 		t.Fatalf("unexpected error on second call: %v", err)
 	}
 	want = "[2]+ " + padString("Running", 24) + "running \n"
@@ -550,7 +550,7 @@ func TestExecuteJobs(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var buf bytes.Buffer
 			shell := &Shell{jobs: tt.jobs}
-			executeJobs(&buf, shell)
+			shell.executeJobs(&buf)
 			if got := buf.String(); got != tt.want {
 				t.Errorf("executeJobs() output = %q, want %q", got, tt.want)
 			}
@@ -563,7 +563,8 @@ func TestExecuteJobs(t *testing.T) {
 
 func TestExecuteJobs_NilShell(t *testing.T) {
 	var buf bytes.Buffer
-	executeJobs(&buf, nil)
+	var s *Shell
+	s.executeJobs(&buf)
 	if buf.Len() > 0 {
 		t.Errorf("executeJobs(nil shell) wrote %q, want no output", buf.String())
 	}
@@ -642,7 +643,7 @@ func TestReapJobs(t *testing.T) {
 func TestHandleBuiltins_StreamRouting(t *testing.T) {
 	t.Run("Echo writes to custom outputWriter", func(t *testing.T) {
 		var buf bytes.Buffer
-		err := handleBuiltins(Echo, []string{"testing", "redirection"}, nil, &buf)
+		err := (&Shell{}).handleBuiltins(Echo, []string{"testing", "redirection"}, &buf)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -656,7 +657,7 @@ func TestHandleBuiltins_StreamRouting(t *testing.T) {
 		execs := map[string]executable{
 			"mycmd": {builtin: false, path: "/usr/bin"},
 		}
-		err := handleBuiltins(Type, []string{"mycmd"}, &Shell{executables: execs}, &buf)
+		err := (&Shell{executables: execs}).handleBuiltins(Type, []string{"mycmd"}, &buf)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -668,7 +669,7 @@ func TestHandleBuiltins_StreamRouting(t *testing.T) {
 	t.Run("Type does not write to outputWriter on error", func(t *testing.T) {
 		var buf bytes.Buffer
 		execs := map[string]executable{}
-		err := handleBuiltins(Type, []string{"unknowncmd"}, &Shell{executables: execs}, &buf)
+		err := (&Shell{executables: execs}).handleBuiltins(Type, []string{"unknowncmd"}, &buf)
 		if err == nil {
 			t.Fatalf("expected error, got nil")
 		}
@@ -686,7 +687,7 @@ func TestHandleBuiltins_StreamRouting(t *testing.T) {
 		if err != nil {
 			t.Fatalf("failed to get wd: %v", err)
 		}
-		err = handleBuiltins(Pwd, []string{}, nil, &buf)
+		err = (&Shell{}).handleBuiltins(Pwd, []string{}, &buf)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -698,7 +699,7 @@ func TestHandleBuiltins_StreamRouting(t *testing.T) {
 	t.Run("Cd does not write to outputWriter on error", func(t *testing.T) {
 		var buf bytes.Buffer
 		nonExistent := filepath.Join(t.TempDir(), "nonexistent")
-		err := handleBuiltins(Cd, []string{nonExistent}, nil, &buf)
+		err := (&Shell{}).handleBuiltins(Cd, []string{nonExistent}, &buf)
 		if err == nil {
 			t.Fatalf("expected error, got nil")
 		}

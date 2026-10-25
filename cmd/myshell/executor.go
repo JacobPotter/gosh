@@ -14,67 +14,9 @@ type executable struct {
 	path    string
 }
 
-// findExecutables scans the provided filesystem directory paths in order to discover executable files,
-// registers built-in commands, and returns a map of command names to executable definitions.
-func findExecutables(paths []string) map[string]executable {
-	executables := make(map[string]executable)
-
-	for _, p := range paths {
-		entries, err := os.ReadDir(p)
-		if err != nil {
-			continue
-		}
-		for _, e := range entries {
-			if e.IsDir() {
-				continue
-			}
-			canExec, err := isExecutable(e)
-			if err != nil {
-				continue
-			}
-
-			if canExec {
-				if _, ok := executables[e.Name()]; ok {
-					continue
-				}
-				executables[e.Name()] = executable{
-					path: p,
-				}
-			}
-		}
-	}
-
-	builtins := []builtin{
-		Exit,
-		Echo,
-		Type,
-		Pwd,
-		Cd,
-		Jobs,
-		Complete,
-	}
-
-	for _, b := range builtins {
-		executables[string(b)] = executable{
-			builtin: true,
-			path:    executables[string(b)].path,
-		}
-	}
-	return executables
-}
-
-// isExecutable checks whether a directory entry has executable permissions set.
-func isExecutable(entry fs.DirEntry) (bool, error) {
-	info, err := entry.Info()
-	if err != nil {
-		return false, err
-	}
-	return info.Mode().Perm()&0111 != 0, nil
-}
-
 // executeCommand runs a parsed command (either builtin or external binary),
 // setting up any requested stdout or stderr file redirections safely.
-func executeCommand(c CmdInput, s *Shell) (err error) {
+func (s *Shell) executeCommand(c CmdInput) (err error) {
 	if c.command == "" {
 		return nil
 	}
@@ -114,7 +56,7 @@ func executeCommand(c CmdInput, s *Shell) (err error) {
 	}
 
 	if e.builtin {
-		if builtinErr := handleBuiltins(builtin(c.command), c.args, s, stdoutWriter); builtinErr != nil {
+		if builtinErr := s.handleBuiltins(builtin(c.command), c.args, stdoutWriter); builtinErr != nil {
 			_, _ = fmt.Fprintln(stderrWriter, builtinErr.Error())
 		}
 	} else {
@@ -150,4 +92,52 @@ func executeCommand(c CmdInput, s *Shell) (err error) {
 	}
 
 	return err
+}
+
+// findExecutables scans the provided filesystem directory paths in order to discover executable files,
+// registers built-in commands, and returns a map of command names to executable definitions.
+func findExecutables(paths []string) map[string]executable {
+	executables := make(map[string]executable)
+
+	for _, p := range paths {
+		entries, err := os.ReadDir(p)
+		if err != nil {
+			continue
+		}
+		for _, e := range entries {
+			if e.IsDir() {
+				continue
+			}
+			canExec, err := isExecutable(e)
+			if err != nil {
+				continue
+			}
+
+			if canExec {
+				if _, ok := executables[e.Name()]; ok {
+					continue
+				}
+				executables[e.Name()] = executable{
+					path: p,
+				}
+			}
+		}
+	}
+
+	for _, b := range builtins {
+		executables[string(b)] = executable{
+			builtin: true,
+			path:    executables[string(b)].path,
+		}
+	}
+	return executables
+}
+
+// isExecutable checks whether a directory entry has executable permissions set.
+func isExecutable(entry fs.DirEntry) (bool, error) {
+	info, err := entry.Info()
+	if err != nil {
+		return false, err
+	}
+	return info.Mode().Perm()&0111 != 0, nil
 }
