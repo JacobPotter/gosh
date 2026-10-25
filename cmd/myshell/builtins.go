@@ -25,6 +25,8 @@ const (
 	Cd builtin = "cd"
 	// Jobs lists the currently running jobs.
 	Jobs builtin = "jobs"
+	// Complete lists the available builtins.
+	Complete builtin = "complete"
 )
 
 // handleBuiltins routes execution of a builtin command to its specialized handler.
@@ -46,6 +48,8 @@ func handleBuiltins(cmd builtin, args []string, shell *Shell, outputWriter io.Wr
 		return executeCd(args)
 	case Jobs:
 		return executeJobs(outputWriter, shell)
+	case Complete:
+		return nil
 	default:
 		return nil
 	}

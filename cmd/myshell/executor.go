@@ -51,6 +51,7 @@ func findExecutables(paths []string) map[string]executable {
 		Pwd,
 		Cd,
 		Jobs,
+		Complete,
 	}
 
 	for _, b := range builtins {

@@ -327,7 +327,7 @@ func TestReapAndPrintJobs(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			var buf bytes.Buffer
 			shell := &Shell{jobs: tt.jobs}
-			shell.reapAndPrintJobs(&buf, false)
+			shell.reapAndPrintJobs(&buf, true)
 			if got := buf.String(); got != tt.want {
 				t.Errorf("reapAndPrintJobs() output = %q, want %q", got, tt.want)
 			}
