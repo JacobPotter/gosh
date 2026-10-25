@@ -74,7 +74,7 @@ func isExecutable(entry fs.DirEntry) (bool, error) {
 
 // executeCommand runs a parsed command (either builtin or external binary),
 // setting up any requested stdout or stderr file redirections safely.
-func executeCommand(c cmdInput, s *Shell) (err error) {
+func executeCommand(c CmdInput, s *Shell) (err error) {
 	if c.command == "" {
 		return nil
 	}

@@ -201,7 +201,7 @@ func (s *Shell) Run() error {
 			continue
 		}
 
-		c := tokenizeInput(line)
+		c := NewCmdInput(line)
 		if c.command == "" {
 			continue
 		}

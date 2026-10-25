@@ -2,8 +2,8 @@ package main
 
 import "strings"
 
-// cmdInput encapsulates a parsed shell command along with its arguments and I/O redirection configuration.
-type cmdInput struct {
+// CmdInput encapsulates a parsed shell command along with its arguments and I/O redirection configuration.
+type CmdInput struct {
 	command            string
 	args               []string
 	redirectedStdout   bool
@@ -13,16 +13,16 @@ type cmdInput struct {
 	backgroundCmd      bool
 }
 
-// tokenizeInput parses a raw shell command line string into a structured cmdInput.
+// NewCmdInput parses a raw shell command line string into a structured CmdInput.
 // It handles single quotes, double quotes, escape sequences, and stdout/stderr redirection operators (>, 1>, 2>, >>, 1>>, 2>>).
-func tokenizeInput(cmdString string) cmdInput {
+func NewCmdInput(cmdString string) CmdInput {
 	var args []string
 	var current strings.Builder
 	inSingleQuotes := false
 	inDoubleQuotes := false
 	escaped := false
 
-	var result cmdInput
+	var result CmdInput
 	runes := []rune(cmdString)
 
 	for i := 0; i < len(runes); i++ {
