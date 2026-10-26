@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"io"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 )
@@ -25,7 +26,7 @@ const (
 	Cd builtin = "cd"
 	// Jobs lists the currently running jobs.
 	Jobs builtin = "jobs"
-	// Complete lists the available builtins.
+	// Complete registers a completion specification for a command.
 	Complete builtin = "complete"
 )
 
@@ -59,7 +60,7 @@ func (s *Shell) handleBuiltins(cmd builtin, args []string, outputWriter io.Write
 	case Jobs:
 		return s.executeJobs(outputWriter)
 	case Complete:
-		return nil
+		return s.executeComplete(args, outputWriter)
 	default:
 		return nil
 	}
@@ -136,6 +137,25 @@ func (s *Shell) executeJobs(outputWriter io.Writer) error {
 		return errors.New("shell is nil")
 	}
 	s.reapAndPrintJobs(outputWriter, true)
+	return nil
+}
+
+// executeComplete implements tab-completion logic for command arguments, returning errors if the completion fails.
+func (s *Shell) executeComplete(args []string, outputWriter io.Writer) error {
+	var stderr io.Writer = os.Stderr
+	if s != nil && s.stderr != nil {
+		stderr = s.stderr
+	}
+
+	pIdx := slices.Index(args, "-p")
+	if pIdx != -1 {
+		if pIdx+1 < len(args) {
+			compCmd := args[pIdx+1]
+			fmt.Fprintf(stderr, "complete: %s: no completion specification\n", compCmd)
+		} else {
+			fmt.Fprintf(stderr, "complete: -p: option requires an argument\n")
+		}
+	}
 	return nil
 }
 

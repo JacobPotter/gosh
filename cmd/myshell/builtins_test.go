@@ -707,4 +707,78 @@ func TestHandleBuiltins_StreamRouting(t *testing.T) {
 			t.Errorf("expected empty buffer on error, got %q", buf.String())
 		}
 	})
+
+	t.Run("Complete writes to custom stderr and leaves outputWriter empty", func(t *testing.T) {
+		var stdoutBuf, stderrBuf bytes.Buffer
+		shell := &Shell{stderr: &stderrBuf}
+		err := shell.handleBuiltins(Complete, []string{"-p", "cat"}, &stdoutBuf)
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if stdoutBuf.Len() > 0 {
+			t.Errorf("expected empty stdout buffer, got %q", stdoutBuf.String())
+		}
+		if stderrBuf.String() != "complete: cat: no completion specification\n" {
+			t.Errorf("stderr = %q, want %q", stderrBuf.String(), "complete: cat: no completion specification\n")
+		}
+	})
+}
+
+func TestHandleBuiltins_Complete(t *testing.T) {
+	tests := []struct {
+		name       string
+		args       []string
+		wantStderr string
+		wantStdout string
+	}{
+		{
+			name:       "Complete with no arguments",
+			args:       []string{},
+			wantStderr: "",
+			wantStdout: "",
+		},
+		{
+			name:       "Complete with -p flag and command",
+			args:       []string{"-p", "cat"},
+			wantStderr: "complete: cat: no completion specification\n",
+			wantStdout: "",
+		},
+		{
+			name:       "Complete with -p flag and another command",
+			args:       []string{"-p", "mycommand"},
+			wantStderr: "complete: mycommand: no completion specification\n",
+			wantStdout: "",
+		},
+		{
+			name:       "Complete with bare -p flag without operand",
+			args:       []string{"-p"},
+			wantStderr: "complete: -p: option requires an argument\n",
+			wantStdout: "",
+		},
+		{
+			name:       "Complete with other arguments",
+			args:       []string{"somearg"},
+			wantStderr: "",
+			wantStdout: "",
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			var stdoutBuf, stderrBuf bytes.Buffer
+			shell := &Shell{stderr: &stderrBuf}
+
+			err := shell.handleBuiltins(Complete, tt.args, &stdoutBuf)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+
+			if stdoutBuf.String() != tt.wantStdout {
+				t.Errorf("stdout = %q, want %q", stdoutBuf.String(), tt.wantStdout)
+			}
+			if stderrBuf.String() != tt.wantStderr {
+				t.Errorf("stderr = %q, want %q", stderrBuf.String(), tt.wantStderr)
+			}
+		})
+	}
 }
