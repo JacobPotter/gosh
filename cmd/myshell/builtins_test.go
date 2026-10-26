@@ -1,8 +1,6 @@
 package main
 
 import (
-	"bytes"
-	"io"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -41,31 +39,6 @@ func closedDone() chan error {
 	return done
 }
 
-func captureStdout(t *testing.T, f func()) string {
-	t.Helper()
-	oldStdout := os.Stdout
-	r, w, err := os.Pipe()
-	if err != nil {
-		t.Fatalf("failed to create stdout pipe: %v", err)
-	}
-	os.Stdout = w
-
-	outChan := make(chan string)
-	go func() {
-		var buf bytes.Buffer
-		_, _ = io.Copy(&buf, r)
-		outChan <- buf.String()
-	}()
-
-	f()
-
-	_ = w.Close()
-	os.Stdout = oldStdout
-	out := <-outChan
-	_ = r.Close()
-	return out
-}
-
 func TestHandleBuiltins_Echo(t *testing.T) {
 	tests := []struct {
 		name       string
@@ -91,11 +64,7 @@ func TestHandleBuiltins_Echo(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var err error
-			out := captureStdout(t, func() {
-				err = (&Shell{}).handleBuiltins(Echo, tt.args, os.Stdout)
-			})
-
+			out, err := (&Shell{}).handleBuiltins(Echo, tt.args)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -145,10 +114,7 @@ func TestHandleBuiltins_Type(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var err error
-			out := captureStdout(t, func() {
-				err = shell.handleBuiltins(Type, []string{tt.cmdArg}, os.Stdout)
-			})
+			out, err := shell.handleBuiltins(Type, []string{tt.cmdArg})
 
 			if tt.wantErr {
 				if err == nil {
@@ -175,11 +141,7 @@ func TestHandleBuiltins_Pwd(t *testing.T) {
 		t.Fatalf("failed to get working directory: %v", err)
 	}
 
-	var handleErr error
-	out := captureStdout(t, func() {
-		handleErr = (&Shell{}).handleBuiltins(Pwd, []string{}, os.Stdout)
-	})
-
+	out, handleErr := (&Shell{}).handleBuiltins(Pwd, []string{})
 	if handleErr != nil {
 		t.Fatalf("unexpected error: %v", handleErr)
 	}
@@ -198,7 +160,7 @@ func TestHandleBuiltins_Cd(t *testing.T) {
 
 	t.Run("Cd with no arguments", func(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chdir(origDir) })
-		err := (&Shell{}).handleBuiltins(Cd, []string{}, os.Stdout)
+		_, err := (&Shell{}).handleBuiltins(Cd, []string{})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -216,7 +178,7 @@ func TestHandleBuiltins_Cd(t *testing.T) {
 			t.Fatalf("failed to eval symlink for tempDir: %v", err)
 		}
 
-		err = (&Shell{}).handleBuiltins(Cd, []string{tempDir}, os.Stdout)
+		_, err = (&Shell{}).handleBuiltins(Cd, []string{tempDir})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -244,7 +206,7 @@ func TestHandleBuiltins_Cd(t *testing.T) {
 		}
 		t.Setenv("HOME", homeDir)
 
-		err = (&Shell{}).handleBuiltins(Cd, []string{"~"}, os.Stdout)
+		_, err = (&Shell{}).handleBuiltins(Cd, []string{"~"})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -267,7 +229,7 @@ func TestHandleBuiltins_Cd(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chdir(origDir) })
 		nonExistentPath := filepath.Join(t.TempDir(), "non_existent_folder")
 
-		err := (&Shell{}).handleBuiltins(Cd, []string{nonExistentPath}, os.Stdout)
+		_, err := (&Shell{}).handleBuiltins(Cd, []string{nonExistentPath})
 		if err == nil {
 			t.Fatalf("expected error for non-existent directory, got nil")
 		}
@@ -280,7 +242,7 @@ func TestHandleBuiltins_Cd(t *testing.T) {
 }
 
 func TestHandleBuiltins_Exit_InvalidCode(t *testing.T) {
-	err := (&Shell{}).handleBuiltins(Exit, []string{"not_a_number"}, os.Stdout)
+	_, err := (&Shell{}).handleBuiltins(Exit, []string{"not_a_number"})
 	if err == nil {
 		t.Fatalf("expected error for non-integer exit code, got nil")
 	}
@@ -292,72 +254,48 @@ func TestHandleBuiltins_Exit_InvalidCode(t *testing.T) {
 }
 
 func TestHandleBuiltins_Default(t *testing.T) {
-	err := (&Shell{}).handleBuiltins("unsupported_cmd", []string{"arg"}, os.Stdout)
+	out, err := (&Shell{}).handleBuiltins("unsupported_cmd", []string{"arg"})
 	if err != nil {
 		t.Errorf("expected nil error for default/unknown builtin enum, got: %v", err)
 	}
-}
-
-func TestHandleBuiltins_NilWriter(t *testing.T) {
-	out := captureStdout(t, func() {
-		err := (&Shell{}).handleBuiltins(Echo, []string{"hello", "world"}, nil)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-	})
-	if out != "hello world\n" {
-		t.Errorf("got %q, want %q", out, "hello world\n")
-	}
-
-	out = captureStdout(t, func() {
-		execs := map[string]executable{
-			"echo": {builtin: true},
-		}
-		err := (&Shell{executables: execs}).handleBuiltins(Type, []string{"echo"}, nil)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
-		}
-	})
-	if out != "echo is a shell builtin\n" {
-		t.Errorf("got %q, want %q", out, "echo is a shell builtin\n")
+	if out != "" {
+		t.Errorf("expected empty output for default/unknown builtin enum, got %q", out)
 	}
 }
 
 func TestHandleBuiltins_Jobs(t *testing.T) {
-	var buf bytes.Buffer
 	shell := &Shell{jobs: []job{
 		{command: "first-command", args: []string{"--flag", "value"}, pid: 123, jobNum: 1},
 		{command: "second-command", pid: 456, jobNum: 2},
 	}}
 
-	err := shell.handleBuiltins(Jobs, nil, &buf)
+	out, err := shell.handleBuiltins(Jobs, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
 	want := "[1]- " + padString("Running", 24) + "first-command --flag value \n" +
 		"[2]+ " + padString("Running", 24) + "second-command \n"
-	if got := buf.String(); got != want {
-		t.Errorf("handleBuiltins(Jobs) output = %q, want %q", got, want)
+	if out != want {
+		t.Errorf("handleBuiltins(Jobs) output = %q, want %q", out, want)
 	}
 }
 
 func TestHandleBuiltins_Jobs_State(t *testing.T) {
-	var buf bytes.Buffer
 	shell := &Shell{jobs: []job{
 		{command: "finished", pid: 1, jobNum: 1, cmd: finishedCmd(t)},
 		{command: "running", pid: 2, jobNum: 2, cmd: runningCmd(t)},
 	}}
 
-	err := shell.handleBuiltins(Jobs, nil, &buf)
+	out, err := shell.handleBuiltins(Jobs, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
 
 	want := "[1]- " + padString("Done", 24) + "finished \n" +
 		"[2]+ " + padString("Running", 24) + "running \n"
-	if got := buf.String(); got != want {
-		t.Errorf("handleBuiltins(Jobs) output = %q, want %q", got, want)
+	if out != want {
+		t.Errorf("handleBuiltins(Jobs) output = %q, want %q", out, want)
 	}
 
 	// The finished job is reported once and then pruned from the shell's job table.
@@ -365,13 +303,13 @@ func TestHandleBuiltins_Jobs_State(t *testing.T) {
 		t.Fatalf("shell.jobs after first jobs call = %v, want [2]", got)
 	}
 
-	buf.Reset()
-	if err := shell.handleBuiltins(Jobs, nil, &buf); err != nil {
+	out, err = shell.handleBuiltins(Jobs, nil)
+	if err != nil {
 		t.Fatalf("unexpected error on second call: %v", err)
 	}
 	want = "[2]+ " + padString("Running", 24) + "running \n"
-	if got := buf.String(); got != want {
-		t.Errorf("second handleBuiltins(Jobs) output = %q, want %q", got, want)
+	if out != want {
+		t.Errorf("second handleBuiltins(Jobs) output = %q, want %q", out, want)
 	}
 	if got := jobNums(shell.jobs); !equalInts(got, []int{2}) {
 		t.Errorf("shell.jobs after second jobs call = %v, want [2]", got)
@@ -548,11 +486,13 @@ func TestExecuteJobs(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var buf bytes.Buffer
 			shell := &Shell{jobs: tt.jobs}
-			shell.executeJobs(&buf)
-			if got := buf.String(); got != tt.want {
-				t.Errorf("executeJobs() output = %q, want %q", got, tt.want)
+			out, err := shell.executeJobs()
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			if out != tt.want {
+				t.Errorf("executeJobs() output = %q, want %q", out, tt.want)
 			}
 			if got := jobNums(shell.jobs); !equalInts(got, tt.wantRemaining) {
 				t.Errorf("remaining shell.jobs = %v, want %v", got, tt.wantRemaining)
@@ -562,11 +502,13 @@ func TestExecuteJobs(t *testing.T) {
 }
 
 func TestExecuteJobs_NilShell(t *testing.T) {
-	var buf bytes.Buffer
 	var s *Shell
-	s.executeJobs(&buf)
-	if buf.Len() > 0 {
-		t.Errorf("executeJobs(nil shell) wrote %q, want no output", buf.String())
+	out, err := s.executeJobs()
+	if err == nil || err.Error() != "shell is nil" {
+		t.Errorf("executeJobs(nil shell) error = %v, want shell is nil", err)
+	}
+	if out != "" {
+		t.Errorf("executeJobs(nil shell) output = %q, want empty", out)
 	}
 }
 
@@ -640,144 +582,125 @@ func TestReapJobs(t *testing.T) {
 	}
 }
 
-func TestHandleBuiltins_StreamRouting(t *testing.T) {
-	t.Run("Echo writes to custom outputWriter", func(t *testing.T) {
-		var buf bytes.Buffer
-		err := (&Shell{}).handleBuiltins(Echo, []string{"testing", "redirection"}, &buf)
+func TestHandleBuiltins_OutputAndErrors(t *testing.T) {
+	t.Run("Echo returns its text", func(t *testing.T) {
+		out, err := (&Shell{}).handleBuiltins(Echo, []string{"testing", "redirection"})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if buf.String() != "testing redirection\n" {
-			t.Errorf("got %q, want %q", buf.String(), "testing redirection\n")
+		if out != "testing redirection\n" {
+			t.Errorf("got %q, want %q", out, "testing redirection\n")
 		}
 	})
 
-	t.Run("Type writes to custom outputWriter on success", func(t *testing.T) {
-		var buf bytes.Buffer
+	t.Run("Type returns its text on success", func(t *testing.T) {
 		execs := map[string]executable{
 			"mycmd": {builtin: false, path: "/usr/bin"},
 		}
-		err := (&Shell{executables: execs}).handleBuiltins(Type, []string{"mycmd"}, &buf)
+		out, err := (&Shell{executables: execs}).handleBuiltins(Type, []string{"mycmd"})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if buf.String() != "mycmd is /usr/bin/mycmd\n" {
-			t.Errorf("got %q, want %q", buf.String(), "mycmd is /usr/bin/mycmd\n")
+		if out != "mycmd is /usr/bin/mycmd\n" {
+			t.Errorf("got %q, want %q", out, "mycmd is /usr/bin/mycmd\n")
 		}
 	})
 
-	t.Run("Type does not write to outputWriter on error", func(t *testing.T) {
-		var buf bytes.Buffer
+	t.Run("Type returns an error and no output for unknown command", func(t *testing.T) {
 		execs := map[string]executable{}
-		err := (&Shell{executables: execs}).handleBuiltins(Type, []string{"unknowncmd"}, &buf)
+		out, err := (&Shell{executables: execs}).handleBuiltins(Type, []string{"unknowncmd"})
 		if err == nil {
 			t.Fatalf("expected error, got nil")
 		}
 		if err.Error() != "unknowncmd: not found" {
 			t.Errorf("error = %q, want %q", err.Error(), "unknowncmd: not found")
 		}
-		if buf.Len() > 0 {
-			t.Errorf("expected empty buffer on error, got %q", buf.String())
+		if out != "" {
+			t.Errorf("expected empty output on error, got %q", out)
 		}
 	})
 
-	t.Run("Pwd writes working directory to custom outputWriter", func(t *testing.T) {
-		var buf bytes.Buffer
+	t.Run("Pwd returns working directory", func(t *testing.T) {
 		wd, err := os.Getwd()
 		if err != nil {
 			t.Fatalf("failed to get wd: %v", err)
 		}
-		err = (&Shell{}).handleBuiltins(Pwd, []string{}, &buf)
+		out, err := (&Shell{}).handleBuiltins(Pwd, []string{})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
-		if buf.String() != wd+"\n" {
-			t.Errorf("got %q, want %q", buf.String(), wd+"\n")
+		if out != wd+"\n" {
+			t.Errorf("got %q, want %q", out, wd+"\n")
 		}
 	})
 
-	t.Run("Cd does not write to outputWriter on error", func(t *testing.T) {
-		var buf bytes.Buffer
+	t.Run("Cd returns an error and no output on failure", func(t *testing.T) {
 		nonExistent := filepath.Join(t.TempDir(), "nonexistent")
-		err := (&Shell{}).handleBuiltins(Cd, []string{nonExistent}, &buf)
+		out, err := (&Shell{}).handleBuiltins(Cd, []string{nonExistent})
 		if err == nil {
 			t.Fatalf("expected error, got nil")
 		}
-		if buf.Len() > 0 {
-			t.Errorf("expected empty buffer on error, got %q", buf.String())
+		if out != "" {
+			t.Errorf("expected empty output on error, got %q", out)
 		}
 	})
 
-	t.Run("Complete writes to custom stderr and leaves outputWriter empty", func(t *testing.T) {
-		var stdoutBuf, stderrBuf bytes.Buffer
-		shell := &Shell{stderr: &stderrBuf}
-		err := shell.handleBuiltins(Complete, []string{"-p", "cat"}, &stdoutBuf)
-		if err != nil {
-			t.Fatalf("unexpected error: %v", err)
+	t.Run("Complete returns an error for -p with a command", func(t *testing.T) {
+		out, err := (&Shell{}).handleBuiltins(Complete, []string{"-p", "cat"})
+		if err == nil || err.Error() != "complete: cat: no completion specification" {
+			t.Errorf("error = %v, want complete: cat: no completion specification", err)
 		}
-		if stdoutBuf.Len() > 0 {
-			t.Errorf("expected empty stdout buffer, got %q", stdoutBuf.String())
-		}
-		if stderrBuf.String() != "complete: cat: no completion specification\n" {
-			t.Errorf("stderr = %q, want %q", stderrBuf.String(), "complete: cat: no completion specification\n")
+		if out != "" {
+			t.Errorf("expected empty output, got %q", out)
 		}
 	})
 }
 
 func TestHandleBuiltins_Complete(t *testing.T) {
 	tests := []struct {
-		name       string
-		args       []string
-		wantStderr string
-		wantStdout string
+		name    string
+		args    []string
+		wantErr string
 	}{
 		{
-			name:       "Complete with no arguments",
-			args:       []string{},
-			wantStderr: "",
-			wantStdout: "",
+			name:    "Complete with no arguments",
+			args:    []string{},
+			wantErr: "",
 		},
 		{
-			name:       "Complete with -p flag and command",
-			args:       []string{"-p", "cat"},
-			wantStderr: "complete: cat: no completion specification\n",
-			wantStdout: "",
+			name:    "Complete with -p flag and command",
+			args:    []string{"-p", "cat"},
+			wantErr: "complete: cat: no completion specification",
 		},
 		{
-			name:       "Complete with -p flag and another command",
-			args:       []string{"-p", "mycommand"},
-			wantStderr: "complete: mycommand: no completion specification\n",
-			wantStdout: "",
+			name:    "Complete with -p flag and another command",
+			args:    []string{"-p", "mycommand"},
+			wantErr: "complete: mycommand: no completion specification",
 		},
 		{
-			name:       "Complete with bare -p flag without operand",
-			args:       []string{"-p"},
-			wantStderr: "complete: -p: option requires an argument\n",
-			wantStdout: "",
+			name:    "Complete with bare -p flag without operand",
+			args:    []string{"-p"},
+			wantErr: "complete: -p: option requires an argument",
 		},
 		{
-			name:       "Complete with other arguments",
-			args:       []string{"somearg"},
-			wantStderr: "",
-			wantStdout: "",
+			name:    "Complete with other arguments",
+			args:    []string{"somearg"},
+			wantErr: "",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			var stdoutBuf, stderrBuf bytes.Buffer
-			shell := &Shell{stderr: &stderrBuf}
-
-			err := shell.handleBuiltins(Complete, tt.args, &stdoutBuf)
+			out, err := (&Shell{}).handleBuiltins(Complete, tt.args)
+			if out != "" {
+				t.Errorf("stdout = %q, want empty", out)
+			}
+			gotErr := ""
 			if err != nil {
-				t.Fatalf("unexpected error: %v", err)
+				gotErr = err.Error()
 			}
-
-			if stdoutBuf.String() != tt.wantStdout {
-				t.Errorf("stdout = %q, want %q", stdoutBuf.String(), tt.wantStdout)
-			}
-			if stderrBuf.String() != tt.wantStderr {
-				t.Errorf("stderr = %q, want %q", stderrBuf.String(), tt.wantStderr)
+			if gotErr != tt.wantErr {
+				t.Errorf("error = %q, want %q", gotErr, tt.wantErr)
 			}
 		})
 	}

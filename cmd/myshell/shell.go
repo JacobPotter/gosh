@@ -116,7 +116,7 @@ func (s *Shell) Run() error {
 	}
 
 	for {
-		s.reapAndPrintJobs(s.stdout, false)
+		fmt.Fprint(s.stdout, s.formatJobs(false))
 		line, err := s.rl.Readline()
 		if err != nil {
 			if errors.Is(err, readline.ErrInterrupt) {
@@ -184,7 +184,11 @@ func (s *Shell) executeCommand(c CmdInput) (err error) {
 	}
 
 	if e.builtin {
-		if builtinErr := s.handleBuiltins(builtin(c.command), c.args, stdoutWriter); builtinErr != nil {
+		out, builtinErr := s.handleBuiltins(builtin(c.command), c.args)
+		if out != "" {
+			_, _ = fmt.Fprint(stdoutWriter, out)
+		}
+		if builtinErr != nil {
 			_, _ = fmt.Fprintln(stderrWriter, builtinErr.Error())
 		}
 	} else {
@@ -239,12 +243,13 @@ func (s *Shell) reapJobs() []job {
 	return finished
 }
 
-// reapAndPrintJobs reaps finished jobs from s.jobs and prints all tracked jobs
-// (both Running and newly finished Done jobs) to the provided writer in job table format.
-func (s *Shell) reapAndPrintJobs(w io.Writer, showRunning bool) {
+// formatJobs reaps finished jobs from s.jobs and returns all tracked jobs
+// (both Running and newly finished Done jobs) in job table format.
+func (s *Shell) formatJobs(showRunning bool) string {
 	if len(s.jobs) == 0 {
-		return
+		return ""
 	}
+	var b strings.Builder
 	jobsSnapshot := s.jobs
 	finished := s.reapJobs()
 	s.jobCount = len(s.jobs)
@@ -273,8 +278,9 @@ func (s *Shell) reapAndPrintJobs(w io.Writer, showRunning bool) {
 		if !showRunning && jobState == "Running" {
 			continue
 		}
-		fmt.Fprintf(w, "[%d]%s %s%s \n", j.jobNum, marker, padString(jobState, 24), strings.Join(parts, " "))
+		fmt.Fprintf(&b, "[%d]%s %s%s \n", j.jobNum, marker, padString(jobState, 24), strings.Join(parts, " "))
 	}
+	return b.String()
 }
 
 // finished reports whether the job's process has exited. When a done channel is present it is

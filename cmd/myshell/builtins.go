@@ -3,7 +3,6 @@ package main
 import (
 	"errors"
 	"fmt"
-	"io"
 	"os"
 	"slices"
 	"strconv"
@@ -41,36 +40,30 @@ var builtins = []builtin{
 }
 
 // handleBuiltins routes execution of a builtin command to its specialized handler.
-func (s *Shell) handleBuiltins(cmd builtin, args []string, outputWriter io.Writer) error {
-	if outputWriter == nil {
-		outputWriter = os.Stdout
-	}
-
+func (s *Shell) handleBuiltins(cmd builtin, args []string) (string, error) {
 	switch cmd {
 	case Echo:
-		return s.executeEcho(args, outputWriter)
+		return s.executeEcho(args)
 	case Exit:
-		return s.executeExit(args)
+		return "", s.executeExit(args)
 	case Type:
-		return s.executeType(args, outputWriter)
+		return s.executeType(args)
 	case Pwd:
-		return s.executePwd(outputWriter)
+		return s.executePwd()
 	case Cd:
-		return s.executeCd(args)
+		return "", s.executeCd(args)
 	case Jobs:
-		return s.executeJobs(outputWriter)
+		return s.executeJobs()
 	case Complete:
-		return s.executeComplete(args, outputWriter)
+		return s.executeComplete(args)
 	default:
-		return nil
+		return "", nil
 	}
 }
 
-// executeEcho writes the supplied arguments joined by spaces followed by a newline to outputWriter.
-func (s *Shell) executeEcho(args []string, outputWriter io.Writer) error {
-	str := strings.Join(args, " ")
-	_, err := fmt.Fprintln(outputWriter, str)
-	return err
+// executeEcho returns the supplied arguments joined by spaces followed by a newline.
+func (s *Shell) executeEcho(args []string) (string, error) {
+	return strings.Join(args, " ") + "\n", nil
 }
 
 // executeExit terminates the process with the specified integer exit code, defaulting to 0.
@@ -87,30 +80,27 @@ func (s *Shell) executeExit(args []string) error {
 }
 
 // executeType describes how a command name is resolved (builtin, external path, or not found).
-func (s *Shell) executeType(args []string, outputWriter io.Writer) error {
+func (s *Shell) executeType(args []string) (string, error) {
 	if len(args) == 0 {
-		return errors.New("type: missing operand")
+		return "", errors.New("type: missing operand")
 	}
 	cmdName := args[0]
 	if e, ok := s.executables[cmdName]; ok {
 		if e.builtin {
-			_, err := fmt.Fprintf(outputWriter, "%s is a shell builtin\n", cmdName)
-			return err
+			return fmt.Sprintf("%s is a shell builtin\n", cmdName), nil
 		}
-		_, err := fmt.Fprintf(outputWriter, "%s is %s/%s\n", cmdName, e.path, cmdName)
-		return err
+		return fmt.Sprintf("%s is %s/%s\n", cmdName, e.path, cmdName), nil
 	}
-	return fmt.Errorf("%s: not found", cmdName)
+	return "", fmt.Errorf("%s: not found", cmdName)
 }
 
-// executePwd writes the current working directory followed by a newline to outputWriter.
-func (s *Shell) executePwd(outputWriter io.Writer) error {
+// executePwd returns the current working directory followed by a newline.
+func (s *Shell) executePwd() (string, error) {
 	path, err := os.Getwd()
 	if err != nil {
-		return err
+		return "", err
 	}
-	_, err = fmt.Fprintln(outputWriter, path)
-	return err
+	return path + "\n", nil
 }
 
 // executeCd changes the working directory, supporting tilde (~) expansion for the user's HOME.
@@ -130,33 +120,25 @@ func (s *Shell) executeCd(args []string) error {
 	return nil
 }
 
-// executeJobs lists every job currently tracked by the shell (running and finished).
-// It delegates directly to s.reapAndPrintJobs.
-func (s *Shell) executeJobs(outputWriter io.Writer) error {
+// executeJobs returns every job currently tracked by the shell (running and finished).
+// It delegates directly to s.formatJobs.
+func (s *Shell) executeJobs() (string, error) {
 	if s == nil {
-		return errors.New("shell is nil")
+		return "", errors.New("shell is nil")
 	}
-	s.reapAndPrintJobs(outputWriter, true)
-	return nil
+	return s.formatJobs(true), nil
 }
 
 // executeComplete implements tab-completion logic for command arguments, returning errors if the completion fails.
-func (s *Shell) executeComplete(args []string, outputWriter io.Writer) error {
-	var stderr io.Writer = os.Stderr
-	if s != nil && s.stderr != nil {
-		stderr = s.stderr
-	}
-
+func (s *Shell) executeComplete(args []string) (string, error) {
 	pIdx := slices.Index(args, "-p")
 	if pIdx != -1 {
 		if pIdx+1 < len(args) {
-			compCmd := args[pIdx+1]
-			fmt.Fprintf(stderr, "complete: %s: no completion specification\n", compCmd)
-		} else {
-			fmt.Fprintf(stderr, "complete: -p: option requires an argument\n")
+			return "", fmt.Errorf("complete: %s: no completion specification", args[pIdx+1])
 		}
+		return "", fmt.Errorf("complete: -p: option requires an argument")
 	}
-	return nil
+	return "", nil
 }
 
 func padString(s string, width int) string {
