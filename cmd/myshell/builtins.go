@@ -3,8 +3,8 @@ package main
 import (
 	"errors"
 	"fmt"
+	"io"
 	"os"
-	"slices"
 	"strconv"
 	"strings"
 )
@@ -40,7 +40,7 @@ var builtins = []builtin{
 }
 
 // handleBuiltins routes execution of a builtin command to its specialized handler.
-func (s *Shell) handleBuiltins(cmd builtin, args []string) (string, error) {
+func (s *Shell) handleBuiltins(cmd builtin, args []string, stdoutWriter io.Writer, stderrWriter io.Writer) (string, error) {
 	switch cmd {
 	case Echo:
 		return s.executeEcho(args)
@@ -55,7 +55,7 @@ func (s *Shell) handleBuiltins(cmd builtin, args []string) (string, error) {
 	case Jobs:
 		return s.executeJobs()
 	case Complete:
-		return s.executeComplete(args)
+		return s.executeComplete(args, stdoutWriter, stderrWriter)
 	default:
 		return "", nil
 	}
@@ -130,14 +130,61 @@ func (s *Shell) executeJobs() (string, error) {
 }
 
 // executeComplete implements tab-completion logic for command arguments, returning errors if the completion fails.
-func (s *Shell) executeComplete(args []string) (string, error) {
-	pIdx := slices.Index(args, "-p")
-	if pIdx != -1 {
-		if pIdx+1 < len(args) {
-			return "", fmt.Errorf("complete: %s: no completion specification", args[pIdx+1])
-		}
-		return "", fmt.Errorf("complete: -p: option requires an argument")
+func (s *Shell) executeComplete(args []string, stdoutWriter io.Writer, stderrWriter io.Writer) (string, error) {
+	if len(args) == 0 {
+		return "", nil
 	}
+	if stdoutWriter == nil {
+		if s.stdout == nil {
+			stdoutWriter = os.Stdout
+		} else {
+			stdoutWriter = s.stdout
+		}
+	}
+	if stderrWriter == nil {
+		if s.stderr == nil {
+			stderrWriter = os.Stderr
+		} else {
+			stderrWriter = s.stderr
+		}
+	}
+
+	if args[0] == "-p" && len(args) == 1 {
+		return "", errors.New("complete: -p: option requires an argument")
+	}
+	if !strings.HasPrefix(args[0], "-") || args[0] == "-p" {
+		commands := args
+		if args[0] == "-p" {
+			commands = args[1:]
+		}
+		for _, cmd := range commands {
+			if exec, ok := s.executables[cmd]; ok {
+				if exec.completeScript != "" {
+					fmt.Fprintf(stdoutWriter, "complete -C '%s' %s\n", exec.completeScript, cmd)
+				} else {
+					fmt.Fprintf(stderrWriter, "complete: %s: no completion specification\n", cmd)
+				}
+			} else {
+				fmt.Fprintf(stderrWriter, "complete: %s: no completion specification\n", cmd)
+			}
+		}
+	}
+	if args[0] == "-C" {
+		if len(args) != 3 {
+			return "", errors.New("complete: incorrect number of arguments for -C option")
+		}
+		specPath := args[1]
+		cmd := args[2]
+
+		if exec, ok := s.executables[cmd]; ok {
+			exec.completeScript = specPath
+			s.executables[cmd] = exec
+		} else {
+			newExecutable := executable{completeScript: specPath}
+			s.executables[cmd] = newExecutable
+		}
+	}
+
 	return "", nil
 }
 

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -64,7 +65,7 @@ func TestHandleBuiltins_Echo(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			out, err := (&Shell{}).handleBuiltins(Echo, tt.args)
+			out, err := (&Shell{}).handleBuiltins(Echo, tt.args, nil, nil)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
@@ -114,7 +115,7 @@ func TestHandleBuiltins_Type(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			out, err := shell.handleBuiltins(Type, []string{tt.cmdArg})
+			out, err := shell.handleBuiltins(Type, []string{tt.cmdArg}, nil, nil)
 
 			if tt.wantErr {
 				if err == nil {
@@ -141,7 +142,7 @@ func TestHandleBuiltins_Pwd(t *testing.T) {
 		t.Fatalf("failed to get working directory: %v", err)
 	}
 
-	out, handleErr := (&Shell{}).handleBuiltins(Pwd, []string{})
+	out, handleErr := (&Shell{}).handleBuiltins(Pwd, []string{}, nil, nil)
 	if handleErr != nil {
 		t.Fatalf("unexpected error: %v", handleErr)
 	}
@@ -160,7 +161,7 @@ func TestHandleBuiltins_Cd(t *testing.T) {
 
 	t.Run("Cd with no arguments", func(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chdir(origDir) })
-		_, err := (&Shell{}).handleBuiltins(Cd, []string{})
+		_, err := (&Shell{}).handleBuiltins(Cd, []string{}, nil, nil)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -178,7 +179,7 @@ func TestHandleBuiltins_Cd(t *testing.T) {
 			t.Fatalf("failed to eval symlink for tempDir: %v", err)
 		}
 
-		_, err = (&Shell{}).handleBuiltins(Cd, []string{tempDir})
+		_, err = (&Shell{}).handleBuiltins(Cd, []string{tempDir}, nil, nil)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -206,7 +207,7 @@ func TestHandleBuiltins_Cd(t *testing.T) {
 		}
 		t.Setenv("HOME", homeDir)
 
-		_, err = (&Shell{}).handleBuiltins(Cd, []string{"~"})
+		_, err = (&Shell{}).handleBuiltins(Cd, []string{"~"}, nil, nil)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -229,7 +230,7 @@ func TestHandleBuiltins_Cd(t *testing.T) {
 		t.Cleanup(func() { _ = os.Chdir(origDir) })
 		nonExistentPath := filepath.Join(t.TempDir(), "non_existent_folder")
 
-		_, err := (&Shell{}).handleBuiltins(Cd, []string{nonExistentPath})
+		_, err := (&Shell{}).handleBuiltins(Cd, []string{nonExistentPath}, nil, nil)
 		if err == nil {
 			t.Fatalf("expected error for non-existent directory, got nil")
 		}
@@ -242,7 +243,7 @@ func TestHandleBuiltins_Cd(t *testing.T) {
 }
 
 func TestHandleBuiltins_Exit_InvalidCode(t *testing.T) {
-	_, err := (&Shell{}).handleBuiltins(Exit, []string{"not_a_number"})
+	_, err := (&Shell{}).handleBuiltins(Exit, []string{"not_a_number"}, nil, nil)
 	if err == nil {
 		t.Fatalf("expected error for non-integer exit code, got nil")
 	}
@@ -254,7 +255,7 @@ func TestHandleBuiltins_Exit_InvalidCode(t *testing.T) {
 }
 
 func TestHandleBuiltins_Default(t *testing.T) {
-	out, err := (&Shell{}).handleBuiltins("unsupported_cmd", []string{"arg"})
+	out, err := (&Shell{}).handleBuiltins("unsupported_cmd", []string{"arg"}, nil, nil)
 	if err != nil {
 		t.Errorf("expected nil error for default/unknown builtin enum, got: %v", err)
 	}
@@ -269,7 +270,7 @@ func TestHandleBuiltins_Jobs(t *testing.T) {
 		{command: "second-command", pid: 456, jobNum: 2},
 	}}
 
-	out, err := shell.handleBuiltins(Jobs, nil)
+	out, err := shell.handleBuiltins(Jobs, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -287,7 +288,7 @@ func TestHandleBuiltins_Jobs_State(t *testing.T) {
 		{command: "running", pid: 2, jobNum: 2, cmd: runningCmd(t)},
 	}}
 
-	out, err := shell.handleBuiltins(Jobs, nil)
+	out, err := shell.handleBuiltins(Jobs, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
@@ -303,7 +304,7 @@ func TestHandleBuiltins_Jobs_State(t *testing.T) {
 		t.Fatalf("shell.jobs after first jobs call = %v, want [2]", got)
 	}
 
-	out, err = shell.handleBuiltins(Jobs, nil)
+	out, err = shell.handleBuiltins(Jobs, nil, nil, nil)
 	if err != nil {
 		t.Fatalf("unexpected error on second call: %v", err)
 	}
@@ -584,7 +585,7 @@ func TestReapJobs(t *testing.T) {
 
 func TestHandleBuiltins_OutputAndErrors(t *testing.T) {
 	t.Run("Echo returns its text", func(t *testing.T) {
-		out, err := (&Shell{}).handleBuiltins(Echo, []string{"testing", "redirection"})
+		out, err := (&Shell{}).handleBuiltins(Echo, []string{"testing", "redirection"}, nil, nil)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -597,7 +598,7 @@ func TestHandleBuiltins_OutputAndErrors(t *testing.T) {
 		execs := map[string]executable{
 			"mycmd": {builtin: false, path: "/usr/bin"},
 		}
-		out, err := (&Shell{executables: execs}).handleBuiltins(Type, []string{"mycmd"})
+		out, err := (&Shell{executables: execs}).handleBuiltins(Type, []string{"mycmd"}, nil, nil)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -608,7 +609,7 @@ func TestHandleBuiltins_OutputAndErrors(t *testing.T) {
 
 	t.Run("Type returns an error and no output for unknown command", func(t *testing.T) {
 		execs := map[string]executable{}
-		out, err := (&Shell{executables: execs}).handleBuiltins(Type, []string{"unknowncmd"})
+		out, err := (&Shell{executables: execs}).handleBuiltins(Type, []string{"unknowncmd"}, nil, nil)
 		if err == nil {
 			t.Fatalf("expected error, got nil")
 		}
@@ -625,7 +626,7 @@ func TestHandleBuiltins_OutputAndErrors(t *testing.T) {
 		if err != nil {
 			t.Fatalf("failed to get wd: %v", err)
 		}
-		out, err := (&Shell{}).handleBuiltins(Pwd, []string{})
+		out, err := (&Shell{}).handleBuiltins(Pwd, []string{}, nil, nil)
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -636,7 +637,7 @@ func TestHandleBuiltins_OutputAndErrors(t *testing.T) {
 
 	t.Run("Cd returns an error and no output on failure", func(t *testing.T) {
 		nonExistent := filepath.Join(t.TempDir(), "nonexistent")
-		out, err := (&Shell{}).handleBuiltins(Cd, []string{nonExistent})
+		out, err := (&Shell{}).handleBuiltins(Cd, []string{nonExistent}, nil, nil)
 		if err == nil {
 			t.Fatalf("expected error, got nil")
 		}
@@ -645,55 +646,82 @@ func TestHandleBuiltins_OutputAndErrors(t *testing.T) {
 		}
 	})
 
-	t.Run("Complete returns an error for -p with a command", func(t *testing.T) {
-		out, err := (&Shell{}).handleBuiltins(Complete, []string{"-p", "cat"})
-		if err == nil || err.Error() != "complete: cat: no completion specification" {
-			t.Errorf("error = %v, want complete: cat: no completion specification", err)
-		}
-		if out != "" {
-			t.Errorf("expected empty output, got %q", out)
-		}
-	})
 }
 
-func TestHandleBuiltins_Complete(t *testing.T) {
+func TestExecuteComplete(t *testing.T) {
 	tests := []struct {
-		name    string
-		args    []string
-		wantErr string
+		name        string
+		executables map[string]executable
+		args        []string
+		wantStdout  string
+		wantStderr  string
+		wantErr     string
+		wantScript  string
 	}{
 		{
-			name:    "Complete with no arguments",
-			args:    []string{},
-			wantErr: "",
+			name:        "no arguments",
+			executables: map[string]executable{"cat": {path: "/bin"}},
+			args:        []string{},
 		},
 		{
-			name:    "Complete with -p flag and command",
-			args:    []string{"-p", "cat"},
-			wantErr: "complete: cat: no completion specification",
+			name:        "-p with command without spec",
+			executables: map[string]executable{"cat": {path: "/bin"}},
+			args:        []string{"-p", "cat"},
+			wantStderr:  "complete: cat: no completion specification\n",
 		},
 		{
-			name:    "Complete with -p flag and another command",
-			args:    []string{"-p", "mycommand"},
-			wantErr: "complete: mycommand: no completion specification",
+			name:        "plain command without spec",
+			executables: map[string]executable{"cat": {path: "/bin"}},
+			args:        []string{"cat"},
+			wantStderr:  "complete: cat: no completion specification\n",
 		},
 		{
-			name:    "Complete with bare -p flag without operand",
-			args:    []string{"-p"},
-			wantErr: "complete: -p: option requires an argument",
+			name:        "plain command with spec",
+			executables: map[string]executable{"cat": {path: "/bin", completeScript: "/tmp/spec.sh"}},
+			args:        []string{"cat"},
+			wantStdout:  "complete -C '/tmp/spec.sh' cat\n",
+			wantScript:  "/tmp/spec.sh",
 		},
 		{
-			name:    "Complete with other arguments",
-			args:    []string{"somearg"},
-			wantErr: "",
+			name:        "-p with command with spec",
+			executables: map[string]executable{"cat": {path: "/bin", completeScript: "/tmp/spec.sh"}},
+			args:        []string{"-p", "cat"},
+			wantStdout:  "complete -C '/tmp/spec.sh' cat\n",
+			wantScript:  "/tmp/spec.sh",
+		},
+		{
+			name:        "plain unknown command",
+			executables: map[string]executable{},
+			args:        []string{"nope"},
+			wantStderr:  "complete: command nope: not found\n",
+		},
+		{
+			name:        "-p unknown command",
+			executables: map[string]executable{},
+			args:        []string{"-p", "nope"},
+			wantStderr:  "complete: command nope: not found\n",
+		},
+		{
+			name:        "bare -p",
+			executables: map[string]executable{"cat": {path: "/bin"}},
+			args:        []string{"-p"},
+			wantErr:     "complete: -p: option requires an argument",
+		},
+		{
+			name:        "-C with wrong argument count",
+			executables: map[string]executable{"cat": {path: "/bin"}},
+			args:        []string{"-C", "/tmp/spec.sh"},
+			wantErr:     "complete: incorrect number of arguments for -C option",
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			out, err := (&Shell{}).handleBuiltins(Complete, tt.args)
+			var stdout, stderr bytes.Buffer
+			s := &Shell{executables: tt.executables}
+			out, err := s.executeComplete(tt.args, &stdout, &stderr)
 			if out != "" {
-				t.Errorf("stdout = %q, want empty", out)
+				t.Errorf("output = %q, want empty", out)
 			}
 			gotErr := ""
 			if err != nil {
@@ -702,6 +730,50 @@ func TestHandleBuiltins_Complete(t *testing.T) {
 			if gotErr != tt.wantErr {
 				t.Errorf("error = %q, want %q", gotErr, tt.wantErr)
 			}
+			if stdout.String() != tt.wantStdout {
+				t.Errorf("stdout = %q, want %q", stdout.String(), tt.wantStdout)
+			}
+			if stderr.String() != tt.wantStderr {
+				t.Errorf("stderr = %q, want %q", stderr.String(), tt.wantStderr)
+			}
+			if got := s.executables["cat"].completeScript; got != tt.wantScript {
+				t.Errorf("completeScript = %q, want %q", got, tt.wantScript)
+			}
 		})
+	}
+}
+
+func TestExecuteComplete_NilWriters(t *testing.T) {
+	s := &Shell{executables: map[string]executable{"cat": {path: "/bin"}}}
+	if _, err := s.executeComplete([]string{"-p", "cat"}, nil, nil); err != nil {
+		t.Fatalf("unexpected error: %v", err)
+	}
+}
+
+func TestExecuteComplete_RegistrationRoundTrip(t *testing.T) {
+	spec := filepath.Join(t.TempDir(), "spec.sh")
+	if err := os.WriteFile(spec, []byte("#!/bin/sh\n"), 0644); err != nil {
+		t.Fatalf("failed to write spec file: %v", err)
+	}
+
+	s := &Shell{executables: map[string]executable{"mycmd": {path: "/usr/bin"}}}
+	var stdout, stderr bytes.Buffer
+
+	if _, err := s.executeComplete([]string{"-C", spec, "mycmd"}, &stdout, &stderr); err != nil {
+		t.Fatalf("unexpected error from -C: %v", err)
+	}
+	if got := s.executables["mycmd"].completeScript; got != spec {
+		t.Fatalf("completeScript = %q, want %q", got, spec)
+	}
+
+	if _, err := s.executeComplete([]string{"-p", "mycmd"}, &stdout, &stderr); err != nil {
+		t.Fatalf("unexpected error from -p: %v", err)
+	}
+	wantStdout := "complete -C '" + spec + "' mycmd\n"
+	if stdout.String() != wantStdout {
+		t.Errorf("stdout = %q, want %q", stdout.String(), wantStdout)
+	}
+	if stderr.Len() > 0 {
+		t.Errorf("stderr = %q, want empty", stderr.String())
 	}
 }

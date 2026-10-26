@@ -27,9 +27,9 @@ type job struct {
 
 // executable represents a resolvable shell executable, either a shell builtin or binary on disk.
 type executable struct {
-	builtin      bool
-	path         string
-	completeSpec string
+	builtin        bool
+	path           string
+	completeScript string
 }
 
 // Shell represents the interactive shell session encapsulating I/O streams and executable cache.
@@ -192,7 +192,7 @@ func (s *Shell) executeCommand(c CmdInput) (err error) {
 	}
 
 	if e.builtin {
-		out, builtinErr := s.handleBuiltins(builtin(c.command), c.args)
+		out, builtinErr := s.handleBuiltins(builtin(c.command), c.args, stdoutWriter, stderrWriter)
 		if out != "" {
 			_, _ = fmt.Fprint(stdoutWriter, out)
 		}
