@@ -156,6 +156,10 @@ func (c *ShellCompleter) candidatesFromScript(script string) []candidate {
 
 	outputString := strings.TrimSpace(string(outputBytes))
 
+	if outputString == "" {
+		return nil
+	}
+
 	candidates := make([]candidate, 0)
 
 	candidates = append(candidates, candidate{value: outputString, display: outputString, terminator: " "})
