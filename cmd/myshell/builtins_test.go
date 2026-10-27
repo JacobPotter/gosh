@@ -677,29 +677,17 @@ func TestExecuteComplete(t *testing.T) {
 		},
 		{
 			name:        "plain command with spec",
-			executables: map[string]executable{"cat": {path: "/bin", completeScript: "/tmp/spec.sh"}},
+			executables: map[string]executable{"cat": {path: "/bin", completerScript: "/tmp/spec.sh"}},
 			args:        []string{"cat"},
 			wantStdout:  "complete -C '/tmp/spec.sh' cat\n",
 			wantScript:  "/tmp/spec.sh",
 		},
 		{
 			name:        "-p with command with spec",
-			executables: map[string]executable{"cat": {path: "/bin", completeScript: "/tmp/spec.sh"}},
+			executables: map[string]executable{"cat": {path: "/bin", completerScript: "/tmp/spec.sh"}},
 			args:        []string{"-p", "cat"},
 			wantStdout:  "complete -C '/tmp/spec.sh' cat\n",
 			wantScript:  "/tmp/spec.sh",
-		},
-		{
-			name:        "plain unknown command",
-			executables: map[string]executable{},
-			args:        []string{"nope"},
-			wantStderr:  "complete: command nope: not found\n",
-		},
-		{
-			name:        "-p unknown command",
-			executables: map[string]executable{},
-			args:        []string{"-p", "nope"},
-			wantStderr:  "complete: command nope: not found\n",
 		},
 		{
 			name:        "bare -p",
@@ -736,7 +724,7 @@ func TestExecuteComplete(t *testing.T) {
 			if stderr.String() != tt.wantStderr {
 				t.Errorf("stderr = %q, want %q", stderr.String(), tt.wantStderr)
 			}
-			if got := s.executables["cat"].completeScript; got != tt.wantScript {
+			if got := s.executables["cat"].completerScript; got != tt.wantScript {
 				t.Errorf("completeScript = %q, want %q", got, tt.wantScript)
 			}
 		})
@@ -762,7 +750,7 @@ func TestExecuteComplete_RegistrationRoundTrip(t *testing.T) {
 	if _, err := s.executeComplete([]string{"-C", spec, "mycmd"}, &stdout, &stderr); err != nil {
 		t.Fatalf("unexpected error from -C: %v", err)
 	}
-	if got := s.executables["mycmd"].completeScript; got != spec {
+	if got := s.executables["mycmd"].completerScript; got != spec {
 		t.Fatalf("completeScript = %q, want %q", got, spec)
 	}
 

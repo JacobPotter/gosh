@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"os"
+	"path/filepath"
+	"reflect"
 	"testing"
 )
 
@@ -354,6 +356,110 @@ func TestCompleterPathMultipleMatches_DirectoryTrailingSlash(t *testing.T) {
 	expectedOutput := "\nfoo_dir/  foo_file.txt\n$ cat foo_"
 	if got := output.String(); got != expectedOutput {
 		t.Fatalf("expected output %q, got %q", expectedOutput, got)
+	}
+}
+
+func TestCurrentArg(t *testing.T) {
+	tests := []struct {
+		name  string
+		typed string
+		want  string
+	}{
+		{name: "no separator", typed: "alpha", want: "alpha"},
+		{name: "trailing space", typed: "cat ", want: ""},
+		{name: "escaped space", typed: `a\ b`, want: `a\ b`},
+		{name: "double backslash before space", typed: `a\\ b`, want: "b"},
+		{name: "tab separator", typed: "cat\targ", want: "arg"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := currentArg(tt.typed); got != tt.want {
+				t.Errorf("currentArg(%q) = %q, want %q", tt.typed, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestSplitPath(t *testing.T) {
+	tests := []struct {
+		name     string
+		arg      string
+		wantDir  string
+		wantFile string
+	}{
+		{name: "file only", arg: "foo", wantFile: "foo"},
+		{name: "directory and file", arg: "dir/foo", wantDir: "dir/", wantFile: "foo"},
+		{name: "trailing slash", arg: "dir/", wantDir: "dir/"},
+		{name: "home directory", arg: "~/x", wantDir: "~/", wantFile: "x"},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			gotDir, gotFile := splitPath(tt.arg)
+			if gotDir != tt.wantDir || gotFile != tt.wantFile {
+				t.Errorf("splitPath(%q) = (%q, %q), want (%q, %q)", tt.arg, gotDir, gotFile, tt.wantDir, tt.wantFile)
+			}
+		})
+	}
+}
+
+func TestPathCandidates(t *testing.T) {
+	tempDir := t.TempDir()
+	if err := os.Mkdir(filepath.Join(tempDir, "foo"), 0755); err != nil {
+		t.Fatalf("failed to create test directory: %v", err)
+	}
+	for _, name := range []string{"foo.txt", "space name", ".hidden"} {
+		if err := os.WriteFile(filepath.Join(tempDir, name), []byte("test"), 0644); err != nil {
+			t.Fatalf("failed to create test file %q: %v", name, err)
+		}
+	}
+
+	dirPart := tempDir + string(os.PathSeparator)
+	tests := []struct {
+		name     string
+		filePart string
+		want     []candidate
+	}{
+		{
+			name:     "escaped value for a spaced name",
+			filePart: "space",
+			want:     []candidate{{value: `space\ name`, display: "space name", terminator: " "}},
+		},
+		{
+			name:     "directory metadata and raw-name ordering",
+			filePart: "foo",
+			want: []candidate{
+				{value: "foo", display: "foo/", terminator: "/"},
+				{value: "foo.txt", display: "foo.txt", terminator: " "},
+			},
+		},
+		{
+			name:     "hidden files filtered for a normal prefix",
+			filePart: "",
+			want: []candidate{
+				{value: "foo", display: "foo/", terminator: "/"},
+				{value: "foo.txt", display: "foo.txt", terminator: " "},
+				{value: `space\ name`, display: "space name", terminator: " "},
+			},
+		},
+		{
+			name:     "dot prefix includes hidden files",
+			filePart: ".",
+			want:     []candidate{{value: ".hidden", display: ".hidden", terminator: " "}},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := pathCandidates(dirPart, tt.filePart)
+			if err != nil {
+				t.Fatalf("pathCandidates() error = %v", err)
+			}
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("pathCandidates(%q, %q) = %#v, want %#v", dirPart, tt.filePart, got, tt.want)
+			}
+		})
 	}
 }
 

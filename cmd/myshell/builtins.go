@@ -159,8 +159,8 @@ func (s *Shell) executeComplete(args []string, stdoutWriter io.Writer, stderrWri
 		}
 		for _, cmd := range commands {
 			if exec, ok := s.executables[cmd]; ok {
-				if exec.completeScript != "" {
-					fmt.Fprintf(stdoutWriter, "complete -C '%s' %s\n", exec.completeScript, cmd)
+				if exec.completerScript != "" {
+					fmt.Fprintf(stdoutWriter, "complete -C '%s' %s\n", exec.completerScript, cmd)
 				} else {
 					fmt.Fprintf(stderrWriter, "complete: %s: no completion specification\n", cmd)
 				}
@@ -177,10 +177,10 @@ func (s *Shell) executeComplete(args []string, stdoutWriter io.Writer, stderrWri
 		cmd := args[2]
 
 		if exec, ok := s.executables[cmd]; ok {
-			exec.completeScript = specPath
+			exec.completerScript = specPath
 			s.executables[cmd] = exec
 		} else {
-			newExecutable := executable{completeScript: specPath}
+			newExecutable := executable{completerScript: specPath}
 			s.executables[cmd] = newExecutable
 		}
 	}

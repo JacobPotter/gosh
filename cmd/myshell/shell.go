@@ -27,9 +27,9 @@ type job struct {
 
 // executable represents a resolvable shell executable, either a shell builtin or binary on disk.
 type executable struct {
-	builtin        bool
-	path           string
-	completeScript string
+	builtin         bool
+	path            string
+	completerScript string
 }
 
 // Shell represents the interactive shell session encapsulating I/O streams and executable cache.
