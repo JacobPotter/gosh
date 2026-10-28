@@ -701,6 +701,30 @@ func TestExecuteComplete(t *testing.T) {
 			args:        []string{"-C", "/tmp/spec.sh"},
 			wantErr:     "complete: incorrect number of arguments for -C option",
 		},
+		{
+			name:        "-r removes spec from command",
+			executables: map[string]executable{"cat": {path: "/bin", completerScript: "/tmp/spec.sh"}},
+			args:        []string{"-r", "cat"},
+			wantScript:  "",
+		},
+		{
+			name:        "-r on command without spec is a no-op",
+			executables: map[string]executable{"cat": {path: "/bin"}},
+			args:        []string{"-r", "cat"},
+			wantScript:  "",
+		},
+		{
+			name:        "-r on unknown command is a no-op",
+			executables: map[string]executable{"cat": {path: "/bin", completerScript: "/tmp/spec.sh"}},
+			args:        []string{"-r", "missing"},
+			wantScript:  "/tmp/spec.sh",
+		},
+		{
+			name:        "bare -r",
+			executables: map[string]executable{"cat": {path: "/bin"}},
+			args:        []string{"-r"},
+			wantErr:     "complete: incorrect number of arguments for -r option",
+		},
 	}
 
 	for _, tt := range tests {
@@ -728,6 +752,45 @@ func TestExecuteComplete(t *testing.T) {
 				t.Errorf("completeScript = %q, want %q", got, tt.wantScript)
 			}
 		})
+	}
+}
+
+func TestExecuteComplete_UnregisterRoundTrip(t *testing.T) {
+	spec := filepath.Join(t.TempDir(), "spec.sh")
+	if err := os.WriteFile(spec, []byte("#!/bin/sh\n"), 0644); err != nil {
+		t.Fatalf("failed to write spec file: %v", err)
+	}
+
+	s := &Shell{executables: map[string]executable{"mycmd": {path: "/usr/bin"}}}
+	var stdout, stderr bytes.Buffer
+
+	if _, err := s.executeComplete([]string{"-C", spec, "mycmd"}, &stdout, &stderr); err != nil {
+		t.Fatalf("unexpected error from -C: %v", err)
+	}
+	if _, err := s.executeComplete([]string{"-r", "mycmd"}, &stdout, &stderr); err != nil {
+		t.Fatalf("unexpected error from -r: %v", err)
+	}
+	if stdout.String() != "" || stderr.String() != "" {
+		t.Fatalf("expected no output from -C and -r, got stdout %q, stderr %q", stdout.String(), stderr.String())
+	}
+
+	if got := s.executables["mycmd"].completerScript; got != "" {
+		t.Errorf("completeScript after -r = %q, want empty", got)
+	}
+	if got := s.executables["mycmd"].path; got != "/usr/bin" {
+		t.Errorf("path after -r = %q, want %q (entry should be kept)", got, "/usr/bin")
+	}
+
+	stdout.Reset()
+	stderr.Reset()
+	if _, err := s.executeComplete([]string{"-p", "mycmd"}, &stdout, &stderr); err != nil {
+		t.Fatalf("unexpected error from -p: %v", err)
+	}
+	if stdout.String() != "" {
+		t.Errorf("stdout after -r = %q, want empty", stdout.String())
+	}
+	if want := "complete: mycmd: no completion specification\n"; stderr.String() != want {
+		t.Errorf("stderr after -r = %q, want %q", stderr.String(), want)
 	}
 }
 

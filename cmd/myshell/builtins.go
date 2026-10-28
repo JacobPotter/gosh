@@ -129,7 +129,15 @@ func (s *Shell) executeJobs() (string, error) {
 	return s.formatJobs(true), nil
 }
 
-// executeComplete implements tab-completion logic for command arguments, returning errors if the completion fails.
+// executeComplete implements the `complete` built-in for managing command-argument completion.
+//
+// Supported forms:
+//   - complete -p <cmd>...      print the completer script registered for each command
+//   - complete -C <script> <cmd> register <script> as the completer for <cmd>
+//   - complete -r <cmd>         unregister the completer script for <cmd>
+//   - complete <cmd>...         same as -p
+//
+// Unknown options are ignored. Messages for commands without a registered script go to stderr.
 func (s *Shell) executeComplete(args []string, stdoutWriter io.Writer, stderrWriter io.Writer) (string, error) {
 	if len(args) == 0 {
 		return "", nil
@@ -157,11 +165,13 @@ func (s *Shell) executeComplete(args []string, stdoutWriter io.Writer, stderrWri
 		s.printCompletionSpecs(args[1:], stdoutWriter, stderrWriter)
 
 	case "-C":
+		// -C takes exactly a script path and a command name.
 		if len(args) != 3 {
 			return "", errors.New("complete: incorrect number of arguments for -C option")
 		}
 		s.registerCompleterScript(args[1], args[2])
 	case "-r":
+		// -r needs a command name; any arguments after the first are ignored.
 		if len(args) == 1 {
 			return "", errors.New("complete: incorrect number of arguments for -r option")
 		}
@@ -188,6 +198,7 @@ func (s *Shell) printCompletionSpecs(commands []string, stdoutWriter io.Writer, 
 	}
 }
 
+// registerCompleterScript sets the completer script for cmd, creating its registry entry if needed.
 func (s *Shell) registerCompleterScript(specPath string, cmd string) {
 	exec, ok := s.executables[cmd]
 	if !ok {
@@ -198,11 +209,16 @@ func (s *Shell) registerCompleterScript(specPath string, cmd string) {
 	s.executables[cmd] = exec
 }
 
+// unregisterCompleterScript clears the completer script for cmd (the `complete -r` built-in).
+//
+// The command's registry entry is kept, so it still resolves as a built-in or PATH
+// executable; only its completer is removed. Unknown commands are a silent no-op.
 func (s *Shell) unregisterCompleterScript(cmd string) {
 	exec, ok := s.executables[cmd]
 	if !ok {
 		return
 	}
+	// An empty script path means "no completer", so completeArgument falls back to path completion.
 	exec.completerScript = ""
 	s.executables[cmd] = exec
 }
