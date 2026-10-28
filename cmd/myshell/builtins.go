@@ -149,43 +149,62 @@ func (s *Shell) executeComplete(args []string, stdoutWriter io.Writer, stderrWri
 		}
 	}
 
-	if args[0] == "-p" && len(args) == 1 {
-		return "", errors.New("complete: -p: option requires an argument")
-	}
-	if !strings.HasPrefix(args[0], "-") || args[0] == "-p" {
-		commands := args
-		if args[0] == "-p" {
-			commands = args[1:]
+	switch args[0] {
+	case "-p":
+		if len(args) == 1 {
+			return "", errors.New("complete: -p: option requires an argument")
 		}
-		for _, cmd := range commands {
-			if exec, ok := s.executables[cmd]; ok {
-				if exec.completerScript != "" {
-					fmt.Fprintf(stdoutWriter, "complete -C '%s' %s\n", exec.completerScript, cmd)
-				} else {
-					fmt.Fprintf(stderrWriter, "complete: %s: no completion specification\n", cmd)
-				}
-			} else {
-				fmt.Fprintf(stderrWriter, "complete: %s: no completion specification\n", cmd)
-			}
-		}
-	}
-	if args[0] == "-C" {
+		s.printCompletionSpecs(args[1:], stdoutWriter, stderrWriter)
+
+	case "-C":
 		if len(args) != 3 {
 			return "", errors.New("complete: incorrect number of arguments for -C option")
 		}
-		specPath := args[1]
-		cmd := args[2]
-
-		if exec, ok := s.executables[cmd]; ok {
-			exec.completerScript = specPath
-			s.executables[cmd] = exec
-		} else {
-			newExecutable := executable{completerScript: specPath}
-			s.executables[cmd] = newExecutable
+		s.registerCompleterScript(args[1], args[2])
+	case "-r":
+		if len(args) == 1 {
+			return "", errors.New("complete: incorrect number of arguments for -r option")
 		}
+		s.unregisterCompleterScript(args[1])
+	default:
+		if strings.HasPrefix(args[0], "-") {
+			return "", nil
+		}
+		s.printCompletionSpecs(args, stdoutWriter, stderrWriter)
 	}
 
 	return "", nil
+}
+
+func (s *Shell) printCompletionSpecs(commands []string, stdoutWriter io.Writer, stderrWriter io.Writer) {
+	for _, cmd := range commands {
+		exec, ok := s.executables[cmd]
+		if !ok || exec.completerScript == "" {
+			fmt.Fprintf(stderrWriter, "complete: %s: no completion specification\n", cmd)
+			continue
+		}
+
+		fmt.Fprintf(stdoutWriter, "complete -C '%s' %s\n", exec.completerScript, cmd)
+	}
+}
+
+func (s *Shell) registerCompleterScript(specPath string, cmd string) {
+	exec, ok := s.executables[cmd]
+	if !ok {
+		exec = executable{}
+	}
+
+	exec.completerScript = specPath
+	s.executables[cmd] = exec
+}
+
+func (s *Shell) unregisterCompleterScript(cmd string) {
+	exec, ok := s.executables[cmd]
+	if !ok {
+		return
+	}
+	exec.completerScript = ""
+	s.executables[cmd] = exec
 }
 
 func padString(s string, width int) string {
