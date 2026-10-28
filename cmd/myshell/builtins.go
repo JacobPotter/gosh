@@ -191,6 +191,14 @@ func (s *Shell) executeComplete(args []string, stdoutWriter io.Writer, stderrWri
 	return "", nil
 }
 
+// executeDeclare implements the `declare` built-in for setting and printing shell variables.
+//
+// Supported forms:
+//   - declare -p <name>   print the variable as `declare -- <name>="<value>"`
+//   - declare <name>=<value>   assign a variable (exactly one assignment per call)
+//
+// An empty argument list is an error. Unknown flags fall through to assignment parsing,
+// so they are rejected as an invalid declaration.
 func (s *Shell) executeDeclare(args []string) (string, error) {
 	if len(args) == 0 {
 		return "", errors.New("declare: option requires an argument")
@@ -210,6 +218,10 @@ func (s *Shell) executeDeclare(args []string) (string, error) {
 	}
 }
 
+// declareVars parses a `name=value` declaration and stores it in s.vars.
+//
+// Both the name and the value must be non-empty, and the declaration must contain exactly
+// one `=`. Values containing `=` are therefore rejected. The vars map is created on first use.
 func (s *Shell) declareVars(varDeclaration string) error {
 	parts := strings.Split(varDeclaration, "=")
 	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
@@ -228,6 +240,10 @@ func (s *Shell) declareVars(varDeclaration string) error {
 	return nil
 }
 
+// getVarDeclaration returns the `declare -p` style line for a stored variable.
+//
+// Example: a variable x=1 yields `declare -- x="1"\n`. An unknown name returns an error
+// of the form `declare: <name>: not found`.
 func (s *Shell) getVarDeclaration(varName string) (string, error) {
 
 	if v, ok := s.vars[varName]; ok {
