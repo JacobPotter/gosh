@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"reflect"
 	"testing"
 )
@@ -33,82 +34,98 @@ func TestParseCommand(t *testing.T) {
 		{
 			name:     "single word",
 			cmdInput: "ls",
-			want:     CmdInput{command: "ls", args: []string{}},
+			want:     CmdInput{commands: []Command{{name: "ls", args: []string{}}}},
+		},
+		{
+			name:     "two command pipeline",
+			cmdInput: "echo hello | cat",
+			want: CmdInput{commands: []Command{
+				{name: "echo", args: []string{"hello"}},
+				{name: "cat", args: []string{}},
+			}},
+		},
+		{
+			name:     "redirect belongs to its pipeline stage",
+			cmdInput: "echo hello > out.txt | cat",
+			want: CmdInput{commands: []Command{
+				{name: "echo", args: []string{"hello"}, redirects: []redirect{{file: "out.txt"}}},
+				{name: "cat", args: []string{}},
+			}},
 		},
 		{
 			name:     "multiple words separated by spaces",
 			cmdInput: "ls -la /tmp",
-			want:     CmdInput{command: "ls", args: []string{"-la", "/tmp"}},
+			want:     CmdInput{commands: []Command{{name: "ls", args: []string{"-la", "/tmp"}}}},
 		},
 		{
 			name:     "multiple spaces between words",
 			cmdInput: "ls   -la   /tmp",
-			want:     CmdInput{command: "ls", args: []string{"-la", "/tmp"}},
+			want:     CmdInput{commands: []Command{{name: "ls", args: []string{"-la", "/tmp"}}}},
 		},
 		{
 			name:     "tabs as delimiters",
 			cmdInput: "ls\t-la\t/tmp",
-			want:     CmdInput{command: "ls", args: []string{"-la", "/tmp"}},
+			want:     CmdInput{commands: []Command{{name: "ls", args: []string{"-la", "/tmp"}}}},
 		},
 		{
 			name:     "mixed spaces and tabs",
 			cmdInput: "ls \t -la  \t /tmp",
-			want:     CmdInput{command: "ls", args: []string{"-la", "/tmp"}},
+			want:     CmdInput{commands: []Command{{name: "ls", args: []string{"-la", "/tmp"}}}},
 		},
 		{
 			name:     "leading and trailing whitespace",
 			cmdInput: "  ls -la  ",
-			want:     CmdInput{command: "ls", args: []string{"-la"}},
+			want:     CmdInput{commands: []Command{{name: "ls", args: []string{"-la"}}}},
 		},
 		{
 			name:     "single quoted string with spaces",
 			cmdInput: "echo 'hello world'",
-			want:     CmdInput{command: "echo", args: []string{"hello world"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello world"}}}},
 		},
 		{
 			name:     "double quoted string with spaces",
 			cmdInput: `echo "hello world"`,
-			want:     CmdInput{command: "echo", args: []string{"hello world"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello world"}}}},
 		},
 		{
 			name:     "single quotes preserve backslashes",
 			cmdInput: `echo 'hello\nworld'`,
-			want:     CmdInput{command: "echo", args: []string{"hello\\nworld"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello\\nworld"}}}},
 		},
 		{
 			name:     "escaped space outside quotes",
 			cmdInput: `echo hello\ world`,
-			want:     CmdInput{command: "echo", args: []string{"hello world"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello world"}}}},
 		},
 		{
 			name:     "escaped quote outside quotes",
 			cmdInput: `echo "hello\"world"`,
-			want:     CmdInput{command: "echo", args: []string{`hello"world`}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{`hello"world`}}}},
 		},
 		{
 			name:     "trailing backslash",
 			cmdInput: `echo hello\`,
-			want:     CmdInput{command: "echo", args: []string{"hello\\"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello\\"}}}},
 		},
 		{
 			name:     "backslash in single quotes is literal",
 			cmdInput: `echo 'hello\\world'`,
-			want:     CmdInput{command: "echo", args: []string{"hello\\\\world"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello\\\\world"}}}},
 		},
 		{
 			name:     "double quotes inside single quotes",
 			cmdInput: `echo '"hello"'`,
-			want:     CmdInput{command: "echo", args: []string{`"hello"`}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{`"hello"`}}}},
 		},
 		{
 			name:     "single quotes inside double quotes",
 			cmdInput: `echo "'hello'"`,
-			want:     CmdInput{command: "echo", args: []string{`'hello'`}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{`'hello'`}}}},
 		},
 		{
 			name:     "multiple quoted arguments",
 			cmdInput: `echo "hello" 'world' foo`,
-			want:     CmdInput{command: "echo", args: []string{"hello", "world", "foo"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello", "world", "foo"}}}},
 		},
 		{
 			name:     "only whitespace",
@@ -118,282 +135,282 @@ func TestParseCommand(t *testing.T) {
 		{
 			name:     "empty single quotes",
 			cmdInput: `echo ''`,
-			want:     CmdInput{command: "echo", args: []string{}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{}}}},
 		},
 		{
 			name:     "empty double quotes",
 			cmdInput: `echo ""`,
-			want:     CmdInput{command: "echo", args: []string{}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{}}}},
 		},
 		{
 			name:     "unbalanced single quote",
 			cmdInput: `echo 'hello`,
-			want:     CmdInput{command: "echo", args: []string{"hello"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello"}}}},
 		},
 		{
 			name:     "unbalanced double quote",
 			cmdInput: `echo "hello`,
-			want:     CmdInput{command: "echo", args: []string{"hello"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello"}}}},
 		},
 		{
 			name:     "escaped backslash",
 			cmdInput: `echo hello\\world`,
-			want:     CmdInput{command: "echo", args: []string{"hello\\world"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello\\world"}}}},
 		},
 		{
 			name:     "complex command with mixed quoting",
 			cmdInput: `grep -r "error" '/var/log/syslog' --color=auto`,
-			want:     CmdInput{command: "grep", args: []string{"-r", "error", "/var/log/syslog", "--color=auto"}},
+			want:     CmdInput{commands: []Command{{name: "grep", args: []string{"-r", "error", "/var/log/syslog", "--color=auto"}}}},
 		},
 		{
 			name:     "background command with space before ampersand",
 			cmdInput: "sleep 5 &",
-			want:     CmdInput{command: "sleep", args: []string{"5"}, backgroundCmd: true},
+			want:     CmdInput{commands: []Command{{name: "sleep", args: []string{"5"}}}, backgroundCmd: true},
 		},
 		{
 			name:     "background command without space before ampersand",
 			cmdInput: "sleep 5&",
-			want:     CmdInput{command: "sleep", args: []string{"5"}, backgroundCmd: true},
+			want:     CmdInput{commands: []Command{{name: "sleep", args: []string{"5"}}}, backgroundCmd: true},
 		},
 		{
 			name:     "ampersand inside single quotes",
 			cmdInput: "echo '&'",
-			want:     CmdInput{command: "echo", args: []string{"&"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"&"}}}},
 		},
 		{
 			name:     "ampersand inside double quotes",
 			cmdInput: `echo "&"`,
-			want:     CmdInput{command: "echo", args: []string{"&"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"&"}}}},
 		},
 		{
 			name:     "escaped ampersand",
 			cmdInput: `echo \&`,
-			want:     CmdInput{command: "echo", args: []string{"&"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"&"}}}},
 		},
 		{
 			name:     "background command with stdout redirection",
 			cmdInput: "echo hi > out.txt &",
-			want:     CmdInput{command: "echo", args: []string{"hi"}, redirects: []redirect{{file: "out.txt"}}, backgroundCmd: true},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hi"}, redirects: []redirect{{file: "out.txt"}}}}, backgroundCmd: true},
 		},
 		{
 			name:     "redirect output with space",
 			cmdInput: "echo hello > output.txt",
-			want:     CmdInput{command: "echo", args: []string{"hello"}, redirects: []redirect{{file: "output.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello"}, redirects: []redirect{{file: "output.txt"}}}}},
 		},
 		{
 			name:     "redirect output without space",
 			cmdInput: "ls>output.txt",
-			want:     CmdInput{command: "ls", args: []string{}, redirects: []redirect{{file: "output.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "ls", args: []string{}, redirects: []redirect{{file: "output.txt"}}}}},
 		},
 		{
 			name:     "redirect character inside single quotes",
 			cmdInput: "echo 'hello > world'",
-			want:     CmdInput{command: "echo", args: []string{"hello > world"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello > world"}}}},
 		},
 		{
 			name:     "redirect character inside double quotes",
 			cmdInput: `echo "hello > world"`,
-			want:     CmdInput{command: "echo", args: []string{"hello > world"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello > world"}}}},
 		},
 		{
 			name:     "redirect stdout with 1> and space",
 			cmdInput: "echo hello 1> output.txt",
-			want:     CmdInput{command: "echo", args: []string{"hello"}, redirects: []redirect{{file: "output.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello"}, redirects: []redirect{{file: "output.txt"}}}}},
 		},
 		{
 			name:     "redirect stdout with 1> without space",
 			cmdInput: "ls 1>output.txt",
-			want:     CmdInput{command: "ls", args: []string{}, redirects: []redirect{{file: "output.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "ls", args: []string{}, redirects: []redirect{{file: "output.txt"}}}}},
 		},
 		{
 			name:     "redirect stdout with 1> attached to command without space",
 			cmdInput: "ls1>output.txt",
-			want:     CmdInput{command: "ls1", args: []string{}, redirects: []redirect{{file: "output.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "ls1", args: []string{}, redirects: []redirect{{file: "output.txt"}}}}},
 		},
 		{
 			name:     "redirect with literal 1 arg followed by >",
 			cmdInput: "echo 1 > output.txt",
-			want:     CmdInput{command: "echo", args: []string{"1"}, redirects: []redirect{{file: "output.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"1"}, redirects: []redirect{{file: "output.txt"}}}}},
 		},
 		{
 			name:     "1> inside single quotes",
 			cmdInput: "echo 'hello 1> world'",
-			want:     CmdInput{command: "echo", args: []string{"hello 1> world"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello 1> world"}}}},
 		},
 		{
 			name:     "redirect stderr with 2> and space",
 			cmdInput: "echo hello 2> error.txt",
-			want:     CmdInput{command: "echo", args: []string{"hello"}, redirects: []redirect{{stderr: true, file: "error.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello"}, redirects: []redirect{{stderr: true, file: "error.txt"}}}}},
 		},
 		{
 			name:     "redirect stderr with 2> without space",
 			cmdInput: "ls 2>error.txt",
-			want:     CmdInput{command: "ls", args: []string{}, redirects: []redirect{{stderr: true, file: "error.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "ls", args: []string{}, redirects: []redirect{{stderr: true, file: "error.txt"}}}}},
 		},
 		{
 			name:     "redirect stderr with 2> without space after argument",
 			cmdInput: "cat missing 2>error.txt",
-			want:     CmdInput{command: "cat", args: []string{"missing"}, redirects: []redirect{{stderr: true, file: "error.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "cat", args: []string{"missing"}, redirects: []redirect{{stderr: true, file: "error.txt"}}}}},
 		},
 		{
 			name:     "redirect stdout with 2> attached to command without space",
 			cmdInput: "ls2>error.txt",
-			want:     CmdInput{command: "ls2", args: []string{}, redirects: []redirect{{file: "error.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "ls2", args: []string{}, redirects: []redirect{{file: "error.txt"}}}}},
 		},
 		{
 			name:     "redirect with literal 2 arg followed by >",
 			cmdInput: "echo 2 > output.txt",
-			want:     CmdInput{command: "echo", args: []string{"2"}, redirects: []redirect{{file: "output.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"2"}, redirects: []redirect{{file: "output.txt"}}}}},
 		},
 		{
 			name:     "2> inside single quotes",
 			cmdInput: "echo 'hello 2> world'",
-			want:     CmdInput{command: "echo", args: []string{"hello 2> world"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello 2> world"}}}},
 		},
 		{
 			name:     "2> inside double quotes",
 			cmdInput: `echo "2> error.txt"`,
-			want:     CmdInput{command: "echo", args: []string{"2> error.txt"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"2> error.txt"}}}},
 		},
 		{
 			name:     "redirect append stdout with space",
 			cmdInput: "echo hello >> output.txt",
-			want:     CmdInput{command: "echo", args: []string{"hello"}, redirects: []redirect{{append: true, file: "output.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello"}, redirects: []redirect{{append: true, file: "output.txt"}}}}},
 		},
 		{
 			name:     "redirect append stdout without space",
 			cmdInput: "ls>>output.txt",
-			want:     CmdInput{command: "ls", args: []string{}, redirects: []redirect{{append: true, file: "output.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "ls", args: []string{}, redirects: []redirect{{append: true, file: "output.txt"}}}}},
 		},
 		{
 			name:     "redirect append character inside single quotes",
 			cmdInput: "echo 'hello >> world'",
-			want:     CmdInput{command: "echo", args: []string{"hello >> world"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello >> world"}}}},
 		},
 		{
 			name:     "redirect append character inside double quotes",
 			cmdInput: `echo "hello >> world"`,
-			want:     CmdInput{command: "echo", args: []string{"hello >> world"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello >> world"}}}},
 		},
 		{
 			name:     "redirect append stdout with 1>> and space",
 			cmdInput: "echo hello 1>> output.txt",
-			want:     CmdInput{command: "echo", args: []string{"hello"}, redirects: []redirect{{append: true, file: "output.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello"}, redirects: []redirect{{append: true, file: "output.txt"}}}}},
 		},
 		{
 			name:     "redirect append stdout with 1>> without space",
 			cmdInput: "ls 1>>output.txt",
-			want:     CmdInput{command: "ls", args: []string{}, redirects: []redirect{{append: true, file: "output.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "ls", args: []string{}, redirects: []redirect{{append: true, file: "output.txt"}}}}},
 		},
 		{
 			name:     "redirect append stdout with 1>> attached to command without space",
 			cmdInput: "ls1>>output.txt",
-			want:     CmdInput{command: "ls1", args: []string{}, redirects: []redirect{{append: true, file: "output.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "ls1", args: []string{}, redirects: []redirect{{append: true, file: "output.txt"}}}}},
 		},
 		{
 			name:     "redirect append with literal 1 arg followed by >>",
 			cmdInput: "echo 1 >> output.txt",
-			want:     CmdInput{command: "echo", args: []string{"1"}, redirects: []redirect{{append: true, file: "output.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"1"}, redirects: []redirect{{append: true, file: "output.txt"}}}}},
 		},
 		{
 			name:     "1>> inside single quotes",
 			cmdInput: "echo 'hello 1>> world'",
-			want:     CmdInput{command: "echo", args: []string{"hello 1>> world"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello 1>> world"}}}},
 		},
 		{
 			name:     "redirect append stderr with 2>> and space",
 			cmdInput: "echo hello 2>> error.txt",
-			want:     CmdInput{command: "echo", args: []string{"hello"}, redirects: []redirect{{stderr: true, append: true, file: "error.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello"}, redirects: []redirect{{stderr: true, append: true, file: "error.txt"}}}}},
 		},
 		{
 			name:     "redirect append stderr with 2>> without space",
 			cmdInput: "ls 2>>error.txt",
-			want:     CmdInput{command: "ls", args: []string{}, redirects: []redirect{{stderr: true, append: true, file: "error.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "ls", args: []string{}, redirects: []redirect{{stderr: true, append: true, file: "error.txt"}}}}},
 		},
 		{
 			name:     "redirect append stderr with 2>> without space after argument",
 			cmdInput: "cat missing 2>>error.txt",
-			want:     CmdInput{command: "cat", args: []string{"missing"}, redirects: []redirect{{stderr: true, append: true, file: "error.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "cat", args: []string{"missing"}, redirects: []redirect{{stderr: true, append: true, file: "error.txt"}}}}},
 		},
 		{
 			name:     "redirect append stdout with 2>> attached to command without space",
 			cmdInput: "ls2>>error.txt",
-			want:     CmdInput{command: "ls2", args: []string{}, redirects: []redirect{{append: true, file: "error.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "ls2", args: []string{}, redirects: []redirect{{append: true, file: "error.txt"}}}}},
 		},
 		{
 			name:     "redirect append with literal 2 arg followed by >>",
 			cmdInput: "echo 2 >> output.txt",
-			want:     CmdInput{command: "echo", args: []string{"2"}, redirects: []redirect{{append: true, file: "output.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"2"}, redirects: []redirect{{append: true, file: "output.txt"}}}}},
 		},
 		{
 			name:     "2>> inside single quotes",
 			cmdInput: "echo 'hello 2>> world'",
-			want:     CmdInput{command: "echo", args: []string{"hello 2>> world"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hello 2>> world"}}}},
 		},
 		{
 			name:     "2>> inside double quotes",
 			cmdInput: `echo "2>> error.txt"`,
-			want:     CmdInput{command: "echo", args: []string{"2>> error.txt"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"2>> error.txt"}}}},
 		},
 		{
 			name:     "redirect operator with no file name",
 			cmdInput: "echo hi >",
-			want:     CmdInput{command: "echo", args: []string{"hi"}, redirects: []redirect{{}}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hi"}, redirects: []redirect{{}}}}},
 		},
 		{
 			name:     "words after the redirect target are ordinary arguments",
 			cmdInput: "echo hi > out put.txt",
-			want:     CmdInput{command: "echo", args: []string{"hi", "put.txt"}, redirects: []redirect{{file: "out"}}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hi", "put.txt"}, redirects: []redirect{{file: "out"}}}}},
 		},
 		{
 			name:     "quoted redirect target with spaces",
 			cmdInput: `echo hi > "my file.txt"`,
-			want:     CmdInput{command: "echo", args: []string{"hi"}, redirects: []redirect{{file: "my file.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hi"}, redirects: []redirect{{file: "my file.txt"}}}}},
 		},
 		{
 			name:     "stdout and stderr redirects each keep their own file",
 			cmdInput: "echo hi > a.txt 2> b.txt",
-			want:     CmdInput{command: "echo", args: []string{"hi"}, redirects: []redirect{{file: "a.txt"}, {stderr: true, file: "b.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hi"}, redirects: []redirect{{file: "a.txt"}, {stderr: true, file: "b.txt"}}}}},
 		},
 		{
 			name:     "redirect order follows the source order",
 			cmdInput: "echo hi 2> e.txt > o.txt",
-			want:     CmdInput{command: "echo", args: []string{"hi"}, redirects: []redirect{{stderr: true, file: "e.txt"}, {file: "o.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hi"}, redirects: []redirect{{stderr: true, file: "e.txt"}, {file: "o.txt"}}}}},
 		},
 		{
 			name:     "repeated redirects of one stream are all kept",
 			cmdInput: "echo hi > a.txt > b.txt",
-			want:     CmdInput{command: "echo", args: []string{"hi"}, redirects: []redirect{{file: "a.txt"}, {file: "b.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hi"}, redirects: []redirect{{file: "a.txt"}, {file: "b.txt"}}}}},
 		},
 		{
 			name:     "redirect operator followed by another operator leaves the first file empty",
 			cmdInput: "echo hi > 2> b.txt",
-			want:     CmdInput{command: "echo", args: []string{"hi"}, redirects: []redirect{{}, {stderr: true, file: "b.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hi"}, redirects: []redirect{{}, {stderr: true, file: "b.txt"}}}}},
 		},
 		{
 			name:     "redirect before the command name",
 			cmdInput: "> out.txt echo hi",
-			want:     CmdInput{command: "echo", args: []string{"hi"}, redirects: []redirect{{file: "out.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hi"}, redirects: []redirect{{file: "out.txt"}}}}},
 		},
 		{
 			name:     "quoted 2 before > is an argument and redirects stdout",
 			cmdInput: `echo "2">out.txt`,
-			want:     CmdInput{command: "echo", args: []string{"2"}, redirects: []redirect{{file: "out.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"2"}, redirects: []redirect{{file: "out.txt"}}}}},
 		},
 		{
 			name:     "escaped 2 before > is an argument and redirects stdout",
 			cmdInput: `echo \2>out.txt`,
-			want:     CmdInput{command: "echo", args: []string{"2"}, redirects: []redirect{{file: "out.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"2"}, redirects: []redirect{{file: "out.txt"}}}}},
 		},
 		{
 			name:     "background with redirect and no space before ampersand",
 			cmdInput: "sleep 5 > out.txt&",
-			want:     CmdInput{command: "sleep", args: []string{"5"}, redirects: []redirect{{file: "out.txt"}}, backgroundCmd: true},
+			want:     CmdInput{commands: []Command{{name: "sleep", args: []string{"5"}, redirects: []redirect{{file: "out.txt"}}}}, backgroundCmd: true},
 		},
 		{
 			name:     "escaped redirect operator is a literal argument",
 			cmdInput: `echo \> out.txt`,
-			want:     CmdInput{command: "echo", args: []string{">", "out.txt"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{">", "out.txt"}}}},
 		},
 		{
 			name:     "background ampersand alone",
@@ -403,7 +420,7 @@ func TestParseCommand(t *testing.T) {
 		{
 			name:     "multi-byte characters are preserved",
 			cmdInput: "echo héllo 'wörld ✓'",
-			want:     CmdInput{command: "echo", args: []string{"héllo", "wörld ✓"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"héllo", "wörld ✓"}}}},
 		},
 
 		// Variable expansion: basic.
@@ -411,19 +428,19 @@ func TestParseCommand(t *testing.T) {
 			name:     "variable as an argument",
 			cmdInput: "echo $foo",
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"bar"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"bar"}}}},
 		},
 		{
 			name:     "variable in command position",
 			cmdInput: "$cmd arg",
 			vars:     expVars,
-			want:     CmdInput{command: "ls", args: []string{"arg"}},
+			want:     CmdInput{commands: []Command{{name: "ls", args: []string{"arg"}}}},
 		},
 		{
 			name:     "variable as a redirect file name",
 			cmdInput: "echo > $out",
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{}, redirects: []redirect{{file: "o.txt"}}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{}, redirects: []redirect{{file: "o.txt"}}}}},
 		},
 
 		// Variable expansion: quoting and escapes.
@@ -431,37 +448,37 @@ func TestParseCommand(t *testing.T) {
 			name:     "variable in double quotes",
 			cmdInput: `echo "$foo"`,
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"bar"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"bar"}}}},
 		},
 		{
 			name:     "variable in single quotes stays literal",
 			cmdInput: `echo '$foo'`,
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"$foo"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"$foo"}}}},
 		},
 		{
 			name:     "escaped dollar stays literal",
 			cmdInput: `echo \$foo`,
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"$foo"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"$foo"}}}},
 		},
 		{
 			name:     "escaped dollar in double quotes stays literal",
 			cmdInput: `echo "\$foo"`,
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"$foo"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"$foo"}}}},
 		},
 		{
 			name:     "variable inside a longer double-quoted string",
 			cmdInput: `echo "pre $foo post"`,
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"pre bar post"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"pre bar post"}}}},
 		},
 		{
 			name:     "variable mixed with quoted segments in one word",
 			cmdInput: `echo "a"$foo'c'`,
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"abarc"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"abarc"}}}},
 		},
 
 		// Variable expansion: embedded and braced.
@@ -469,37 +486,37 @@ func TestParseCommand(t *testing.T) {
 			name:     "variable followed by a path",
 			cmdInput: "echo $foo/x",
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"bar/x"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"bar/x"}}}},
 		},
 		{
 			name:     "variable after a prefix",
 			cmdInput: "echo pre$foo",
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"prebar"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"prebar"}}}},
 		},
 		{
 			name:     "braced variable followed by text",
 			cmdInput: "echo ${foo}baz",
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"barbaz"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"barbaz"}}}},
 		},
 		{
 			name:     "two adjacent variables",
 			cmdInput: "echo $a$b",
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"xy"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"xy"}}}},
 		},
 		{
 			name:     "variable on the right of an assignment-like word",
 			cmdInput: "echo x=$foo",
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"x=bar"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"x=bar"}}}},
 		},
 		{
 			name:     "name stops at the first non-identifier character",
 			cmdInput: "echo $foo-x",
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"bar-x"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"bar-x"}}}},
 		},
 
 		// Variable expansion: unset variables.
@@ -507,25 +524,25 @@ func TestParseCommand(t *testing.T) {
 			name:     "unset variable is dropped",
 			cmdInput: "echo $unset x",
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"x"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"x"}}}},
 		},
 		{
 			name:     "unset variable glued to text",
 			cmdInput: "echo a$unset",
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"a"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"a"}}}},
 		},
 		{
 			name:     "unset variable alone in double quotes gives no argument",
 			cmdInput: `echo "$unset"`,
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{}}}},
 		},
 		{
 			name:     "unset variable inside a double-quoted string",
 			cmdInput: `echo "a $unset b"`,
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"a  b"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"a  b"}}}},
 		},
 		{
 			name:     "unset variable as the whole command",
@@ -536,7 +553,7 @@ func TestParseCommand(t *testing.T) {
 		{
 			name:     "nil variable map does not panic",
 			cmdInput: "echo $foo x",
-			want:     CmdInput{command: "echo", args: []string{"x"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"x"}}}},
 		},
 
 		// Variable expansion: a $ that does not begin a reference stays literal.
@@ -544,43 +561,43 @@ func TestParseCommand(t *testing.T) {
 			name:     "lone dollar",
 			cmdInput: "echo $",
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"$"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"$"}}}},
 		},
 		{
 			name:     "dollar at the end of a word",
 			cmdInput: "echo cost$",
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"cost$"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"cost$"}}}},
 		},
 		{
 			name:     "dollar followed by a digit",
 			cmdInput: "echo $1",
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"$1"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"$1"}}}},
 		},
 		{
 			name:     "dollar followed by a dash",
 			cmdInput: "echo $-",
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"$-"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"$-"}}}},
 		},
 		{
 			name:     "empty braces",
 			cmdInput: "echo ${}",
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"${}"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"${}"}}}},
 		},
 		{
 			name:     "braces with an invalid name",
 			cmdInput: "echo ${1x}",
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"${1x}"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"${1x}"}}}},
 		},
 		{
 			name:     "unterminated brace",
 			cmdInput: "echo ${foo",
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"${foo"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"${foo"}}}},
 		},
 
 		// Variable expansion: expanded text is never rescanned.
@@ -588,19 +605,19 @@ func TestParseCommand(t *testing.T) {
 			name:     "value with spaces stays one argument",
 			cmdInput: "echo $sp",
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"a b"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"a b"}}}},
 		},
 		{
 			name:     "value that is a redirect operator is an argument",
 			cmdInput: "echo $redir",
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{">"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{">"}}}},
 		},
 		{
 			name:     "value containing a variable reference is not expanded again",
 			cmdInput: "echo $lit",
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"$foo"}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"$foo"}}}},
 		},
 
 		// Variable expansion: an expanded digit is not an fd prefix.
@@ -608,15 +625,29 @@ func TestParseCommand(t *testing.T) {
 			name:     "expanded 2 before > is an argument and redirects stdout",
 			cmdInput: "echo hi $two>f",
 			vars:     expVars,
-			want:     CmdInput{command: "echo", args: []string{"hi", "2"}, redirects: []redirect{{file: "f"}}},
+			want:     CmdInput{commands: []Command{{name: "echo", args: []string{"hi", "2"}, redirects: []redirect{{file: "f"}}}}},
 		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got := (&Shell{vars: tt.vars}).parseCommand(tt.cmdInput)
+			got, err := (&Shell{vars: tt.vars}).parseCommand(tt.cmdInput)
+			if err != nil {
+				t.Fatalf("parseCommand(%q) returned unexpected error: %v", tt.cmdInput, err)
+			}
 			if !reflect.DeepEqual(got, tt.want) {
 				t.Errorf("parseCommand(%q) = %+v, want %+v", tt.cmdInput, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestParseCommand_PipelineSyntaxErrors(t *testing.T) {
+	for _, input := range []string{"| echo", "echo |", "echo || cat", "echo | | cat"} {
+		t.Run(input, func(t *testing.T) {
+			_, err := (&Shell{}).parseCommand(input)
+			if !errors.Is(err, errEmptyPipeSegment) {
+				t.Fatalf("parseCommand(%q) error = %v, want %v", input, err, errEmptyPipeSegment)
 			}
 		})
 	}
@@ -658,6 +689,9 @@ func TestTokenize(t *testing.T) {
 		{name: "digit separated by a space is an argument", input: "a 2 > f", want: []token{word("a"), word("2"), redirect(false, false), word("f")}},
 		{name: "quoted operators are words", input: `'>' "2>" '&'`, want: []token{word(">"), word("2>"), word("&")}},
 		{name: "escaped operators are words", input: `\> \&`, want: []token{word(">"), word("&")}},
+		{name: "pipe operator", input: "a | b", want: []token{word("a"), {kind: tokPiped}, word("b")}},
+		{name: "quoted pipe is a word", input: `a '|' b`, want: []token{word("a"), word("|"), word("b")}},
+		{name: "escaped pipe is a word", input: `a \| b`, want: []token{word("a"), word("|"), word("b")}},
 		{name: "background ampersand", input: "a &", want: []token{word("a"), background}},
 		{name: "background after redirect", input: "a > f &", want: []token{word("a"), redirect(false, false), word("f"), background}},
 		{name: "ampersand ends the preceding word", input: "sleep 5&", want: []token{word("sleep"), word("5"), background}},

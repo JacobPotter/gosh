@@ -74,11 +74,17 @@ func (s *Shell) executeEcho(args []string) (string, error) {
 // executeExit terminates the process with the specified integer exit code, defaulting to 0.
 func (s *Shell) executeExit(args []string) error {
 	if len(args) == 0 {
+		if s.inSubshell {
+			return nil
+		}
 		os.Exit(0)
 	}
 	code, err := strconv.ParseInt(args[0], 10, 64)
 	if err != nil {
 		return fmt.Errorf("invalid exit code: %s", args[0])
+	}
+	if s.inSubshell {
+		return nil
 	}
 	os.Exit(int(code))
 	return nil
@@ -117,6 +123,13 @@ func (s *Shell) executeCd(args []string) error {
 	if strings.HasPrefix(path, "~") {
 		home := os.Getenv("HOME")
 		path = strings.Replace(path, "~", home, 1)
+	}
+	if s.inSubshell {
+		info, err := os.Stat(path)
+		if err != nil || !info.IsDir() {
+			return fmt.Errorf("cd: %s: No such file or directory", path)
+		}
+		return nil
 	}
 	err := os.Chdir(path)
 	if err != nil {

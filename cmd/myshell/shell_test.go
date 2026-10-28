@@ -301,8 +301,8 @@ func TestReapAndPrintJobs(t *testing.T) {
 		{
 			name: "all running prints Running status for all jobs and keeps all jobs",
 			jobs: []job{
-				{command: "detached", pid: 42, jobNum: 1},
-				{command: "sleep", pid: 43, jobNum: 2, cmd: runningCmd(t)},
+				{commands: []Command{{name: "detached"}}, pid: 42, jobNum: 1},
+				{commands: []Command{{name: "sleep"}}, pid: 43, jobNum: 2, cmd: runningCmd(t)},
 			},
 			want: "[1]- " + padString("Running", 24) + "detached \n" +
 				"[2]+ " + padString("Running", 24) + "sleep \n",
@@ -311,7 +311,7 @@ func TestReapAndPrintJobs(t *testing.T) {
 		{
 			name: "single finished job prints Done and prunes",
 			jobs: []job{
-				{command: "true", args: []string{"arg1"}, pid: 42, jobNum: 1, cmd: finishedCmd(t)},
+				{commands: []Command{{name: "true", args: []string{"arg1"}}}, pid: 42, jobNum: 1, cmd: finishedCmd(t)},
 			},
 			want:          "[1]+ " + padString("Done", 24) + "true arg1 \n",
 			wantRemaining: nil,
@@ -319,8 +319,8 @@ func TestReapAndPrintJobs(t *testing.T) {
 		{
 			name: "first finished and second running prints both with markers",
 			jobs: []job{
-				{command: "first", pid: 42, jobNum: 1, cmd: finishedCmd(t)},
-				{command: "second", pid: 43, jobNum: 2, cmd: runningCmd(t)},
+				{commands: []Command{{name: "first"}}, pid: 42, jobNum: 1, cmd: finishedCmd(t)},
+				{commands: []Command{{name: "second"}}, pid: 43, jobNum: 2, cmd: runningCmd(t)},
 			},
 			want: "[1]- " + padString("Done", 24) + "first \n" +
 				"[2]+ " + padString("Running", 24) + "second \n",
@@ -329,8 +329,8 @@ func TestReapAndPrintJobs(t *testing.T) {
 		{
 			name: "second finished and first running prints both with markers",
 			jobs: []job{
-				{command: "first", pid: 42, jobNum: 1, cmd: runningCmd(t)},
-				{command: "second", pid: 43, jobNum: 2, cmd: finishedCmd(t)},
+				{commands: []Command{{name: "first"}}, pid: 42, jobNum: 1, cmd: runningCmd(t)},
+				{commands: []Command{{name: "second"}}, pid: 43, jobNum: 2, cmd: finishedCmd(t)},
 			},
 			want: "[1]- " + padString("Running", 24) + "first \n" +
 				"[2]+ " + padString("Done", 24) + "second \n",
@@ -339,9 +339,9 @@ func TestReapAndPrintJobs(t *testing.T) {
 		{
 			name: "three jobs with middle finished prints all with markers and preserves order",
 			jobs: []job{
-				{command: "first", pid: 42, jobNum: 1, cmd: runningCmd(t)},
-				{command: "second", pid: 43, jobNum: 2, cmd: finishedCmd(t)},
-				{command: "third", pid: 44, jobNum: 3, cmd: runningCmd(t)},
+				{commands: []Command{{name: "first"}}, pid: 42, jobNum: 1, cmd: runningCmd(t)},
+				{commands: []Command{{name: "second"}}, pid: 43, jobNum: 2, cmd: finishedCmd(t)},
+				{commands: []Command{{name: "third"}}, pid: 44, jobNum: 3, cmd: runningCmd(t)},
 			},
 			want: "[1]  " + padString("Running", 24) + "first \n" +
 				"[2]- " + padString("Done", 24) + "second \n" +
@@ -681,8 +681,8 @@ func TestShellCompleter_HiddenFiles(t *testing.T) {
 }
 
 func TestShell_InitializationAndStreams(t *testing.T) {
-	t.Run("Default streams when passed nil", func(t *testing.T) {
-		shell := NewShell(nil, nil, nil)
+	t.Run("Default output streams when passed nil", func(t *testing.T) {
+		shell := NewShell(strings.NewReader(""), nil, nil)
 		if shell == nil {
 			t.Fatal("expected non-nil shell")
 		}
@@ -693,6 +693,9 @@ func TestShell_InitializationAndStreams(t *testing.T) {
 		if shell.stderr != os.Stderr {
 			t.Errorf("expected stderr to be os.Stderr")
 		}
+		if err := shell.Run(); err != nil {
+			t.Fatalf("unexpected error running shell with empty input: %v", err)
+		}
 	})
 
 	t.Run("Close safely handles multiple calls and nil rl", func(t *testing.T) {
@@ -702,6 +705,32 @@ func TestShell_InitializationAndStreams(t *testing.T) {
 		}
 		if err := shell.Close(); err != nil {
 			t.Fatalf("unexpected error on second close: %v", err)
+		}
+	})
+}
+
+func TestSyncStream(t *testing.T) {
+	t.Run("file stream is passed through unchanged", func(t *testing.T) {
+		file, err := os.CreateTemp(t.TempDir(), "stream")
+		if err != nil {
+			t.Fatalf("create file: %v", err)
+		}
+		defer func() { _ = file.Close() }()
+
+		if got := syncStream(file); got != file {
+			t.Errorf("syncStream(file) = %T, want original *os.File", got)
+		}
+	})
+
+	t.Run("already synchronized stream is not wrapped again", func(t *testing.T) {
+		var buffer bytes.Buffer
+		wrapped := syncStream(&buffer)
+		wrappedAgain := syncStream(wrapped)
+		if wrappedAgain != wrapped {
+			t.Errorf("syncStream(syncStream(writer)) returned a different writer")
+		}
+		if _, ok := wrapped.(*syncWriter); !ok {
+			t.Errorf("syncStream(writer) = %T, want *syncWriter", wrapped)
 		}
 	})
 }
@@ -891,7 +920,7 @@ func TestExecuteCommand(t *testing.T) {
 
 	t.Run("Empty command does nothing", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
-		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{})
+		err := testShell(execs, &stdout, &stderr).executeCommands(CmdInput{})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -902,7 +931,7 @@ func TestExecuteCommand(t *testing.T) {
 
 	t.Run("Unknown command prints not found to stderr", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
-		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{command: "nonexistent"})
+		err := testShell(execs, &stdout, &stderr).executeCommands(CmdInput{commands: []Command{{name: "nonexistent"}}})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -913,11 +942,10 @@ func TestExecuteCommand(t *testing.T) {
 
 	t.Run("Builtin runs synchronously when background flag is set", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
-		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
-			command:       "echo",
-			args:          []string{"background builtin"},
-			backgroundCmd: true,
-		})
+		err := testShell(execs, &stdout, &stderr).executeCommands(CmdInput{commands: []Command{{
+			name: "echo",
+			args: []string{"background builtin"},
+		}}, backgroundCmd: true})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -928,7 +956,7 @@ func TestExecuteCommand(t *testing.T) {
 
 	t.Run("External command runs to completion in foreground", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
-		err := testShell(map[string]executable{dummyScript: {path: tempDir}}, &stdout, &stderr).executeCommand(CmdInput{command: dummyScript})
+		err := testShell(map[string]executable{dummyScript: {path: tempDir}}, &stdout, &stderr).executeCommands(CmdInput{commands: []Command{{name: dummyScript}}})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -982,11 +1010,10 @@ func TestExecuteCommand(t *testing.T) {
 		}
 		executionDone := make(chan error, 1)
 		go func() {
-			err := shell.executeCommand(CmdInput{
-				command:       backgroundScript,
-				args:          []string{releaseFile, completedFile},
-				backgroundCmd: true,
-			})
+			err := shell.executeCommands(CmdInput{commands: []Command{{
+				name: backgroundScript,
+				args: []string{releaseFile, completedFile},
+			}}, backgroundCmd: true})
 			executionDone <- err
 		}()
 
@@ -996,7 +1023,7 @@ func TestExecuteCommand(t *testing.T) {
 				t.Fatalf("unexpected error: %v", err)
 			}
 		case <-time.After(time.Second):
-			t.Fatal("executeCommand did not return before the background script completed")
+			t.Fatal("executeCommands did not return before the background script completed")
 		}
 		if shell.jobCount != 1 {
 			t.Errorf("jobCount = %d, want 1", shell.jobCount)
@@ -1004,10 +1031,10 @@ func TestExecuteCommand(t *testing.T) {
 		if len(shell.jobs) != 1 {
 			t.Fatalf("len(jobs) = %d, want 1", len(shell.jobs))
 		}
-		if got := shell.jobs[0]; got.command != backgroundScript || got.jobNum != 1 || got.pid <= 0 {
+		if got := shell.jobs[0]; len(got.commands) != 1 || got.commands[0].name != backgroundScript || got.jobNum != 1 || got.pid <= 0 {
 			t.Errorf("job = %+v, want command %q, jobNum 1, and a positive pid", got, backgroundScript)
 		}
-		if got := shell.jobs[0].args; len(got) != 2 || got[0] != releaseFile || got[1] != completedFile {
+		if got := shell.jobs[0].commands[0].args; len(got) != 2 || got[0] != releaseFile || got[1] != completedFile {
 			t.Errorf("job args = %v, want [%q %q]", got, releaseFile, completedFile)
 		}
 		if got := shell.jobs[0].cmd; got == nil || got.Process == nil || got.Process.Pid != shell.jobs[0].pid {
@@ -1056,11 +1083,11 @@ func TestExecuteCommand(t *testing.T) {
 	t.Run("Builtin echo with redirection", func(t *testing.T) {
 		outFile := filepath.Join(tempDir, "echo_out.txt")
 		var stdout, stderr bytes.Buffer
-		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
-			command:   "echo",
+		err := testShell(execs, &stdout, &stderr).executeCommands(CmdInput{commands: []Command{{
+			name:      "echo",
 			args:      []string{"hello", "redirect"},
 			redirects: []redirect{{file: outFile}},
-		})
+		}}})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -1077,11 +1104,11 @@ func TestExecuteCommand(t *testing.T) {
 	t.Run("External command with redirection", func(t *testing.T) {
 		outFile := filepath.Join(tempDir, "script_out.txt")
 		var stdout, stderr bytes.Buffer
-		err := testShell(map[string]executable{dummyScript: {builtin: false, path: tempDir}}, &stdout, &stderr).executeCommand(CmdInput{
-			command:   dummyScript,
+		err := testShell(map[string]executable{dummyScript: {builtin: false, path: tempDir}}, &stdout, &stderr).executeCommands(CmdInput{commands: []Command{{
+			name:      dummyScript,
 			args:      []string{},
 			redirects: []redirect{{file: outFile}},
-		})
+		}}})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -1098,11 +1125,11 @@ func TestExecuteCommand(t *testing.T) {
 	t.Run("Redirection error on invalid directory path", func(t *testing.T) {
 		invalidFile := filepath.Join(tempDir, "no_such_dir", "out.txt")
 		var stdout, stderr bytes.Buffer
-		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
-			command:   "echo",
+		err := testShell(execs, &stdout, &stderr).executeCommands(CmdInput{commands: []Command{{
+			name:      "echo",
 			args:      []string{"fail"},
 			redirects: []redirect{{file: invalidFile}},
-		})
+		}}})
 		if err == nil {
 			t.Fatalf("expected error creating file in nonexistent directory, got nil")
 		}
@@ -1118,11 +1145,11 @@ func TestExecuteCommand(t *testing.T) {
 		}
 
 		var stdout, stderr bytes.Buffer
-		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
-			command:   "echo",
+		err := testShell(execs, &stdout, &stderr).executeCommands(CmdInput{commands: []Command{{
+			name:      "echo",
 			args:      []string{"new", "content"},
 			redirects: []redirect{{file: existingFile}},
-		})
+		}}})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -1143,11 +1170,11 @@ func TestExecuteCommand(t *testing.T) {
 		}
 
 		var stdout, stderr bytes.Buffer
-		err := testShell(map[string]executable{dummyScript: {builtin: false, path: tempDir}}, &stdout, &stderr).executeCommand(CmdInput{
-			command:   dummyScript,
+		err := testShell(map[string]executable{dummyScript: {builtin: false, path: tempDir}}, &stdout, &stderr).executeCommands(CmdInput{commands: []Command{{
+			name:      dummyScript,
 			args:      []string{},
 			redirects: []redirect{{file: existingFile}},
-		})
+		}}})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -1168,11 +1195,11 @@ func TestExecuteCommand(t *testing.T) {
 		}
 
 		var stdout, stderr bytes.Buffer
-		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
-			command:   "cd",
+		err := testShell(execs, &stdout, &stderr).executeCommands(CmdInput{commands: []Command{{
+			name:      "cd",
 			args:      []string{"/nonexistent/directory/path/12345"},
 			redirects: []redirect{{stderr: true, file: existingFile}},
-		})
+		}}})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -1216,10 +1243,10 @@ func TestExecuteCommand_MultipleRedirects(t *testing.T) {
 		outFile := filepath.Join(tempDir, "dual_out.txt")
 		errFile := filepath.Join(tempDir, "dual_err.txt")
 		var stdout, stderr bytes.Buffer
-		err := testShell(map[string]executable{dualScript: {builtin: false, path: tempDir}}, &stdout, &stderr).executeCommand(CmdInput{
-			command:   dualScript,
+		err := testShell(map[string]executable{dualScript: {builtin: false, path: tempDir}}, &stdout, &stderr).executeCommands(CmdInput{commands: []Command{{
+			name:      dualScript,
 			redirects: []redirect{{file: outFile}, {stderr: true, file: errFile}},
-		})
+		}}})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -1239,10 +1266,10 @@ func TestExecuteCommand_MultipleRedirects(t *testing.T) {
 		outFile := filepath.Join(tempDir, "order_out.txt")
 		errFile := filepath.Join(tempDir, "order_err.txt")
 		var stdout, stderr bytes.Buffer
-		err := testShell(map[string]executable{dualScript: {builtin: false, path: tempDir}}, &stdout, &stderr).executeCommand(CmdInput{
-			command:   dualScript,
+		err := testShell(map[string]executable{dualScript: {builtin: false, path: tempDir}}, &stdout, &stderr).executeCommands(CmdInput{commands: []Command{{
+			name:      dualScript,
 			redirects: []redirect{{stderr: true, file: errFile}, {file: outFile}},
-		})
+		}}})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -1259,11 +1286,11 @@ func TestExecuteCommand_MultipleRedirects(t *testing.T) {
 		outFile := filepath.Join(tempDir, "builtin_out.txt")
 		errFile := filepath.Join(tempDir, "builtin_err.txt")
 		var stdout, stderr bytes.Buffer
-		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
-			command:   "cd",
+		err := testShell(execs, &stdout, &stderr).executeCommands(CmdInput{commands: []Command{{
+			name:      "cd",
 			args:      []string{"/nonexistent/directory/path/12345"},
 			redirects: []redirect{{file: outFile}, {stderr: true, file: errFile}},
-		})
+		}}})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -1286,10 +1313,10 @@ func TestExecuteCommand_MultipleRedirects(t *testing.T) {
 			t.Fatalf("failed to create stderr file: %v", err)
 		}
 		var stdout, stderr bytes.Buffer
-		err := testShell(map[string]executable{dualScript: {builtin: false, path: tempDir}}, &stdout, &stderr).executeCommand(CmdInput{
-			command:   dualScript,
+		err := testShell(map[string]executable{dualScript: {builtin: false, path: tempDir}}, &stdout, &stderr).executeCommands(CmdInput{commands: []Command{{
+			name:      dualScript,
 			redirects: []redirect{{append: true, file: outFile}, {stderr: true, file: errFile}},
-		})
+		}}})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -1309,11 +1336,11 @@ func TestExecuteCommand_MultipleRedirects(t *testing.T) {
 			t.Fatalf("failed to create first file: %v", err)
 		}
 		var stdout, stderr bytes.Buffer
-		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
-			command:   "echo",
+		err := testShell(execs, &stdout, &stderr).executeCommands(CmdInput{commands: []Command{{
+			name:      "echo",
 			args:      []string{"hi"},
 			redirects: []redirect{{file: firstFile}, {file: lastFile}},
-		})
+		}}})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -1333,11 +1360,11 @@ func TestExecuteCommand_MultipleRedirects(t *testing.T) {
 		goodFile := filepath.Join(tempDir, "partial_good.txt")
 		badFile := filepath.Join(tempDir, "no_such_dir", "bad.txt")
 		var stdout, stderr bytes.Buffer
-		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
-			command:   "echo",
+		err := testShell(execs, &stdout, &stderr).executeCommands(CmdInput{commands: []Command{{
+			name:      "echo",
 			args:      []string{"hi"},
 			redirects: []redirect{{file: goodFile}, {stderr: true, file: badFile}},
-		})
+		}}})
 		if err == nil {
 			t.Fatal("expected an error for the unusable redirect target, got nil")
 		}
@@ -1351,11 +1378,11 @@ func TestExecuteCommand_MultipleRedirects(t *testing.T) {
 
 	t.Run("Redirect with no file name is an error", func(t *testing.T) {
 		var stdout, stderr bytes.Buffer
-		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
-			command:   "echo",
+		err := testShell(execs, &stdout, &stderr).executeCommands(CmdInput{commands: []Command{{
+			name:      "echo",
 			args:      []string{"hi"},
 			redirects: []redirect{{}},
-		})
+		}}})
 		if err == nil {
 			t.Fatal("expected an error for a redirect without a file name, got nil")
 		}
@@ -1384,11 +1411,11 @@ func TestExecuteCommand_AppendRedirection(t *testing.T) {
 		}
 
 		var stdout, stderr bytes.Buffer
-		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
-			command:   "echo",
+		err := testShell(execs, &stdout, &stderr).executeCommands(CmdInput{commands: []Command{{
+			name:      "echo",
 			args:      []string{"second", "line"},
 			redirects: []redirect{{append: true, file: outFile}},
-		})
+		}}})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -1408,11 +1435,11 @@ func TestExecuteCommand_AppendRedirection(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		for _, word := range []string{"first", "second", "third"} {
-			err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
-				command:   "echo",
+			err := testShell(execs, &stdout, &stderr).executeCommands(CmdInput{commands: []Command{{
+				name:      "echo",
 				args:      []string{word},
 				redirects: []redirect{{append: true, file: outFile}},
-			})
+			}}})
 			if err != nil {
 				t.Fatalf("unexpected error appending %q: %v", word, err)
 			}
@@ -1435,11 +1462,11 @@ func TestExecuteCommand_AppendRedirection(t *testing.T) {
 		}
 
 		var stdout, stderr bytes.Buffer
-		err := testShell(map[string]executable{dummyScript: {builtin: false, path: tempDir}}, &stdout, &stderr).executeCommand(CmdInput{
-			command:   dummyScript,
+		err := testShell(map[string]executable{dummyScript: {builtin: false, path: tempDir}}, &stdout, &stderr).executeCommands(CmdInput{commands: []Command{{
+			name:      dummyScript,
 			args:      []string{},
 			redirects: []redirect{{append: true, file: outFile}},
-		})
+		}}})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -1461,11 +1488,11 @@ func TestExecuteCommand_AppendRedirection(t *testing.T) {
 		}
 
 		var stdout, stderr bytes.Buffer
-		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
-			command:   "cd",
+		err := testShell(execs, &stdout, &stderr).executeCommands(CmdInput{commands: []Command{{
+			name:      "cd",
 			args:      []string{"/nonexistent/directory/path/99999"},
 			redirects: []redirect{{stderr: true, append: true, file: outFile}},
-		})
+		}}})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -1487,11 +1514,11 @@ func TestExecuteCommand_AppendRedirection(t *testing.T) {
 		outFile := filepath.Join(tempDir, "new_file_append.txt")
 		var stdout, stderr bytes.Buffer
 
-		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
-			command:   "echo",
+		err := testShell(execs, &stdout, &stderr).executeCommands(CmdInput{commands: []Command{{
+			name:      "echo",
 			args:      []string{"created", "and", "appended"},
 			redirects: []redirect{{append: true, file: outFile}},
-		})
+		}}})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
 		}
@@ -1503,6 +1530,357 @@ func TestExecuteCommand_AppendRedirection(t *testing.T) {
 		expected := "created and appended\n"
 		if string(data) != expected {
 			t.Errorf("got %q, want %q", string(data), expected)
+		}
+	})
+}
+
+func TestExecuteCommands_Pipeline(t *testing.T) {
+	tempDir := t.TempDir()
+	executables := map[string]executable{
+		"echo":          {builtin: true},
+		"exit":          {builtin: true},
+		"cd":            {builtin: true},
+		"declare":       {builtin: true},
+		"complete":      {builtin: true},
+		"/bin/cat":      {path: "/bin"},
+		"/usr/bin/tr":   {path: "/usr/bin"},
+		"/usr/bin/sed":  {path: "/usr/bin"},
+		"/usr/bin/head": {path: "/usr/bin"},
+	}
+	writeScript := func(name, body string) string {
+		t.Helper()
+		path := filepath.Join(tempDir, name)
+		if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0755); err != nil {
+			t.Fatalf("write %s: %v", name, err)
+		}
+		executables[path] = executable{path: tempDir}
+		return path
+	}
+	newShell := func() (*Shell, *synchronizedBuffer, *synchronizedBuffer) {
+		stdout, stderr := &synchronizedBuffer{}, &synchronizedBuffer{}
+		return &Shell{executables: executables, stdout: stdout, stderr: stderr}, stdout, stderr
+	}
+
+	emit := writeScript("emit", "printf 'hello pipeline\\n'")
+	uppercase := writeScript("uppercase", "exec /usr/bin/tr '[:lower:]' '[:upper:]'")
+	prefix := writeScript("prefix", "exec /usr/bin/sed 's/^/done:/'")
+	loud := writeScript("loud", "printf 'pipe output\\n'; printf 'stage error\\n' >&2")
+	producer := writeScript("producer", "i=0; while [ $i -lt 100000 ]; do printf 'record-%s\\n' $i; i=$((i+1)); done")
+	stderrBurst := writeScript("stderr_burst", "i=0; while [ $i -lt 20000 ]; do printf 'external error\\n' >&2; i=$((i+1)); done")
+	hold := writeScript("hold", "printf '%s\\n' $$ > \"$1\"; sleep 0.1")
+
+	t.Run("builtin to external", func(t *testing.T) {
+		shell, stdout, _ := newShell()
+		err := shell.executeCommands(CmdInput{commands: []Command{
+			{name: "echo", args: []string{"from builtin"}},
+			{name: "/bin/cat"},
+		}})
+		if err != nil {
+			t.Fatalf("execute pipeline: %v", err)
+		}
+		if got, want := stdout.String(), "from builtin\n"; got != want {
+			t.Errorf("stdout = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("external to external", func(t *testing.T) {
+		shell, stdout, _ := newShell()
+		err := shell.executeCommands(CmdInput{commands: []Command{{name: emit}, {name: uppercase}}})
+		if err != nil {
+			t.Fatalf("execute pipeline: %v", err)
+		}
+		if got, want := stdout.String(), "HELLO PIPELINE\n"; got != want {
+			t.Errorf("stdout = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("three external stages", func(t *testing.T) {
+		shell, stdout, _ := newShell()
+		err := shell.executeCommands(CmdInput{commands: []Command{{name: emit}, {name: uppercase}, {name: prefix}}})
+		if err != nil {
+			t.Fatalf("execute pipeline: %v", err)
+		}
+		if got, want := stdout.String(), "done:HELLO PIPELINE\n"; got != want {
+			t.Errorf("stdout = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("external to builtin", func(t *testing.T) {
+		shell, stdout, _ := newShell()
+		err := shell.executeCommands(CmdInput{commands: []Command{{name: emit}, {name: "echo", args: []string{"builtin result"}}}})
+		if err != nil {
+			t.Fatalf("execute pipeline: %v", err)
+		}
+		if got, want := stdout.String(), "builtin result\n"; got != want {
+			t.Errorf("stdout = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("unknown stage closes its pipe", func(t *testing.T) {
+		shell, stdout, stderr := newShell()
+		err := shell.executeCommands(CmdInput{commands: []Command{{name: emit}, {name: "missing_pipeline_stage"}, {name: "/bin/cat"}}})
+		if err != nil {
+			t.Fatalf("execute pipeline: %v", err)
+		}
+		if stdout.String() != "" {
+			t.Errorf("stdout = %q, want empty output", stdout.String())
+		}
+		if !strings.Contains(stderr.String(), "missing_pipeline_stage: not found") {
+			t.Errorf("stderr = %q, want not-found message", stderr.String())
+		}
+	})
+
+	t.Run("redirect applies to its stage instead of the pipe", func(t *testing.T) {
+		output := filepath.Join(tempDir, "pipeline_redirect.txt")
+		shell, stdout, _ := newShell()
+		err := shell.executeCommands(CmdInput{commands: []Command{
+			{name: "echo", args: []string{"redirected"}, redirects: []redirect{{file: output}}},
+			{name: "/bin/cat"},
+		}})
+		if err != nil {
+			t.Fatalf("execute pipeline: %v", err)
+		}
+		data, err := os.ReadFile(output)
+		if err != nil {
+			t.Fatalf("read redirected file: %v", err)
+		}
+		if got, want := string(data), "redirected\n"; got != want {
+			t.Errorf("redirected file = %q, want %q", got, want)
+		}
+		if got := stdout.String(); got != "" {
+			t.Errorf("stdout = %q, want empty output", got)
+		}
+	})
+
+	t.Run("stderr does not enter the pipeline", func(t *testing.T) {
+		shell, stdout, stderr := newShell()
+		err := shell.executeCommands(CmdInput{commands: []Command{{name: loud}, {name: "/bin/cat"}}})
+		if err != nil {
+			t.Fatalf("execute pipeline: %v", err)
+		}
+		if got, want := stdout.String(), "pipe output\n"; got != want {
+			t.Errorf("stdout = %q, want %q", got, want)
+		}
+		if got, want := stderr.String(), "stage error\n"; got != want {
+			t.Errorf("stderr = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("concurrent pipeline stderr writes use a plain buffer safely", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		shell := &Shell{
+			executables: map[string]executable{
+				"cd":        {builtin: true},
+				stderrBurst: {path: tempDir},
+				"/bin/cat":  {path: "/bin"},
+			},
+			stdout: &stdout,
+			stderr: &stderr,
+		}
+		err := shell.executeCommands(CmdInput{commands: []Command{
+			{name: stderrBurst},
+			{name: "cd", args: []string{filepath.Join(tempDir, "missing")}},
+			{name: "/bin/cat"},
+		}})
+		if err != nil {
+			t.Fatalf("execute pipeline: %v", err)
+		}
+		if !strings.Contains(stderr.String(), "external error") {
+			t.Errorf("stderr = %q, want external stage output", stderr.String())
+		}
+		if !strings.Contains(stderr.String(), "cd:") {
+			t.Errorf("stderr = %q, want builtin error", stderr.String())
+		}
+	})
+
+	t.Run("cd in a pipeline does not change the parent working directory", func(t *testing.T) {
+		workingDir, err := os.Getwd()
+		if err != nil {
+			t.Fatalf("get working directory: %v", err)
+		}
+		defer func() {
+			if err := os.Chdir(workingDir); err != nil {
+				t.Errorf("restore working directory: %v", err)
+			}
+		}()
+
+		shell, _, _ := newShell()
+		if err := shell.executeCommands(CmdInput{commands: []Command{
+			{name: "cd", args: []string{tempDir}},
+			{name: "/bin/cat"},
+		}}); err != nil {
+			t.Fatalf("execute pipeline: %v", err)
+		}
+		got, err := os.Getwd()
+		if err != nil {
+			t.Fatalf("get working directory after pipeline: %v", err)
+		}
+		if got != workingDir {
+			t.Errorf("working directory = %q, want unchanged %q", got, workingDir)
+		}
+	})
+
+	t.Run("cd error in a pipeline is written to stderr", func(t *testing.T) {
+		shell, _, stderr := newShell()
+		missingPath := filepath.Join(tempDir, "missing-directory")
+		if err := shell.executeCommands(CmdInput{commands: []Command{
+			{name: "cd", args: []string{missingPath}},
+			{name: "/bin/cat"},
+		}}); err != nil {
+			t.Fatalf("execute pipeline: %v", err)
+		}
+		if got := stderr.String(); !strings.Contains(got, "cd: "+missingPath) {
+			t.Errorf("stderr = %q, want cd error for %q", got, missingPath)
+		}
+	})
+
+	t.Run("cd rejects a non-directory path in a pipeline", func(t *testing.T) {
+		filePath := filepath.Join(tempDir, "not-a-directory")
+		if err := os.WriteFile(filePath, nil, 0644); err != nil {
+			t.Fatalf("create file: %v", err)
+		}
+		shell, _, stderr := newShell()
+		if err := shell.executeCommands(CmdInput{commands: []Command{
+			{name: "cd", args: []string{filePath}},
+			{name: "/bin/cat"},
+		}}); err != nil {
+			t.Fatalf("execute pipeline: %v", err)
+		}
+		if got := stderr.String(); !strings.Contains(got, "cd: "+filePath) {
+			t.Errorf("stderr = %q, want cd error for non-directory %q", got, filePath)
+		}
+	})
+
+	t.Run("exit in a pipeline ends only its stage and validates its code", func(t *testing.T) {
+		shell, stdout, stderr := newShell()
+		if err := shell.executeCommands(CmdInput{commands: []Command{
+			{name: "exit", args: []string{"3"}},
+			{name: "/bin/cat"},
+		}}); err != nil {
+			t.Fatalf("execute pipeline: %v", err)
+		}
+		if got := stdout.String(); got != "" {
+			t.Errorf("stdout = %q, want empty output", got)
+		}
+		if got := stderr.String(); got != "" {
+			t.Errorf("stderr = %q, want empty output", got)
+		}
+
+		shell, _, stderr = newShell()
+		if err := shell.executeCommands(CmdInput{commands: []Command{
+			{name: "exit", args: []string{"invalid"}},
+			{name: "/bin/cat"},
+		}}); err != nil {
+			t.Fatalf("execute pipeline with invalid exit code: %v", err)
+		}
+		if got := stderr.String(); !strings.Contains(got, "invalid exit code: invalid") {
+			t.Errorf("stderr = %q, want invalid exit code error", got)
+		}
+	})
+
+	t.Run("declare in a pipeline does not change parent variables", func(t *testing.T) {
+		shell, _, _ := newShell()
+		shell.vars = map[string]string{"existing": "value"}
+		if err := shell.executeCommands(CmdInput{commands: []Command{
+			{name: "declare", args: []string{"x=1"}},
+			{name: "/bin/cat"},
+		}}); err != nil {
+			t.Fatalf("execute pipeline: %v", err)
+		}
+		if got := shell.vars; len(got) != 1 || got["existing"] != "value" {
+			t.Errorf("vars = %#v, want only the original variable", got)
+		}
+	})
+
+	t.Run("complete in a pipeline does not change parent executables", func(t *testing.T) {
+		shell := &Shell{
+			executables: map[string]executable{"complete": {builtin: true}},
+			stdout:      &bytes.Buffer{},
+			stderr:      &bytes.Buffer{},
+		}
+		if err := shell.executeCommands(CmdInput{commands: []Command{
+			{name: "complete", args: []string{"-C", "/tmp/completer", "target"}},
+			{name: "/bin/cat"},
+		}}); err != nil {
+			t.Fatalf("execute pipeline: %v", err)
+		}
+		if _, ok := shell.executables["target"]; ok {
+			t.Errorf("parent executables unexpectedly contains pipeline completion registration")
+		}
+	})
+
+	t.Run("consumer may exit before producer finishes", func(t *testing.T) {
+		shell, stdout, _ := newShell()
+		done := make(chan error, 1)
+		go func() {
+			done <- shell.executeCommands(CmdInput{commands: []Command{{name: producer}, {name: "/usr/bin/head", args: []string{"-n", "1"}}}})
+		}()
+		select {
+		case err := <-done:
+			if err != nil {
+				t.Fatalf("execute pipeline: %v", err)
+			}
+		case <-time.After(3 * time.Second):
+			t.Fatal("pipeline did not finish after its consumer exited")
+		}
+		if got := stdout.String(); !strings.HasPrefix(got, "record-") || strings.Count(got, "\n") != 1 {
+			t.Errorf("stdout = %q, want one producer line", got)
+		}
+	})
+
+	t.Run("background pipeline job is registered and reaped", func(t *testing.T) {
+		shell, stdout, _ := newShell()
+		pidFile := filepath.Join(tempDir, "pipeline_pid")
+		commands := []Command{{name: emit}, {name: hold, args: []string{pidFile}}}
+		if err := shell.executeCommands(CmdInput{commands: commands, backgroundCmd: true}); err != nil {
+			t.Fatalf("start pipeline: %v", err)
+		}
+		if len(shell.jobs) != 1 || shell.jobCount != 1 {
+			t.Fatalf("jobs = %+v, jobCount = %d; want one registered job", shell.jobs, shell.jobCount)
+		}
+		job := shell.jobs[0]
+		if job.display() != emit+" | "+hold+" "+pidFile || job.done == nil {
+			t.Fatalf("job = %+v, want complete pipeline display and a completion channel", job)
+		}
+		var announcedJob, announcedPID int
+		if n, _ := fmt.Sscanf(stdout.String(), "[%d] %d", &announcedJob, &announcedPID); n != 2 || announcedJob != 1 || announcedPID <= 0 {
+			t.Fatalf("launch output = %q, want [1] <positive pid>", stdout.String())
+		}
+		if !waitForFile(pidFile, 3*time.Second) {
+			t.Fatal("last pipeline stage did not write its pid")
+		}
+		pidData, err := os.ReadFile(pidFile)
+		if err != nil {
+			t.Fatalf("read final stage pid: %v", err)
+		}
+		var lastStagePID int
+		if _, err := fmt.Sscanf(string(pidData), "%d", &lastStagePID); err != nil {
+			t.Fatalf("parse final stage pid %q: %v", pidData, err)
+		}
+		if announcedPID != lastStagePID || job.pid != lastStagePID {
+			t.Errorf("announced/job pid = %d/%d, want last stage pid %d", announcedPID, job.pid, lastStagePID)
+		}
+		select {
+		case <-job.done:
+		case <-time.After(3 * time.Second):
+			t.Fatal("background pipeline did not finish")
+		}
+		if got := shell.formatJobs(false); !strings.Contains(got, "Done") || !strings.Contains(got, emit+" | "+hold+" "+pidFile) {
+			t.Errorf("job listing = %q, want completed full-pipeline job", got)
+		}
+		if len(shell.jobs) != 0 {
+			t.Errorf("remaining jobs = %+v, want none after reaping", shell.jobs)
+		}
+	})
+
+	t.Run("empty command with redirects does nothing", func(t *testing.T) {
+		shell, stdout, stderr := newShell()
+		err := shell.executeCommands(CmdInput{commands: []Command{{redirects: []redirect{{file: ""}}}}})
+		if err != nil {
+			t.Fatalf("execute empty command: %v", err)
+		}
+		if stdout.String() != "" || stderr.String() != "" {
+			t.Errorf("output = (%q, %q), want no output", stdout.String(), stderr.String())
 		}
 	})
 }

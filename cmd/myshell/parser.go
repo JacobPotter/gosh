@@ -1,6 +1,9 @@
 package main
 
-import "strings"
+import (
+	"errors"
+	"strings"
+)
 
 // redirect describes a single output redirection operator and its target file.
 type redirect struct {
@@ -9,11 +12,15 @@ type redirect struct {
 	file   string // target file name; empty if the operator had no file name
 }
 
-// CmdInput encapsulates a parsed shell command along with its arguments and I/O redirection configuration.
+type Command struct {
+	name      string
+	args      []string
+	redirects []redirect // in source order; nil when the name has no redirection
+}
+
+// CmdInput encapsulates a parsed command line, which may contain a pipeline.
 type CmdInput struct {
-	command       string
-	args          []string
-	redirects     []redirect // in source order; nil when the command has no redirection
+	commands      []Command
 	backgroundCmd bool
 }
 
@@ -23,6 +30,7 @@ const (
 	tokWord       tokenKind = iota // a command, argument, or file name (quotes/escapes already resolved)
 	tokRedirect                    // >, 1>, 2>, >>, 1>>, 2>>
 	tokBackground                  // &
+	tokPiped                       // tokPiped represents a token used in a command pipeline.
 )
 
 type token struct {
@@ -31,6 +39,10 @@ type token struct {
 	stderr bool   // tokRedirect only: true for 2>, false for > and 1>
 	append bool   // tokRedirect only: true for >>
 }
+
+// errEmptyPipeSegment is returned when a pipeline has a stage with no command,
+// as in `| ls`, `ls |` or `ls | | cat`.
+var errEmptyPipeSegment = errors.New("syntax error near unexpected token `|'")
 
 // isNameStart reports whether r can begin a variable name: a letter or underscore.
 func isNameStart(r rune) bool {
@@ -153,6 +165,10 @@ func tokenize(input string, vars map[string]string) []token {
 				flush()
 			}
 			tokens = append(tokens, op)
+		case r == '|':
+			op := token{kind: tokPiped}
+			flush()
+			tokens = append(tokens, op)
 		default:
 			cur.WriteRune(r)
 		}
@@ -173,29 +189,44 @@ func tokenize(input string, vars map[string]string) []token {
 // same quoting rules as bash: not inside single quotes, not after a backslash. An unset variable
 // expands to nothing, and the value of a variable always stays within its word.
 //
-// Each redirect operator becomes its own entry in CmdInput.redirects, in source order. The first
-// word after an operator is that redirect's file name; any further words are ordinary arguments,
-// as in bash. An operator with no following word keeps an empty file name.
-func (s *Shell) parseCommand(cmdString string) CmdInput {
+// Each redirect operator becomes its own entry in the current Command's redirects, in source
+// order. The first word after an operator is that redirect's file name; any further words are
+// ordinary arguments, as in bash. An operator with no following word keeps an empty file name.
+// Unquoted pipes separate commands into pipeline stages.
+func (s *Shell) parseCommand(cmdString string) (CmdInput, error) {
 
 	tokens := tokenize(cmdString, s.vars)
 
 	var (
 		result  CmdInput
+		curCmd  Command
 		words   []string
-		pending = -1 // index in result.redirects still waiting for its file name, or -1
+		pending = -1 // index in curCmd.redirects still waiting for its file name, or -1
 	)
 
+	finishCmd := func() {
+		if len(words) > 0 {
+			curCmd.name = words[0]
+			curCmd.args = words[1:]
+		}
+		result.commands = append(result.commands, curCmd)
+		curCmd, words, pending = Command{}, nil, -1
+	}
+
+	sawPipe := false
 	for _, t := range tokens {
 		switch t.kind {
 		case tokBackground:
 			result.backgroundCmd = true
+		case tokPiped:
+			sawPipe = true
+			finishCmd()
 		case tokRedirect:
-			result.redirects = append(result.redirects, redirect{stderr: t.stderr, append: t.append})
-			pending = len(result.redirects) - 1
+			curCmd.redirects = append(curCmd.redirects, redirect{stderr: t.stderr, append: t.append})
+			pending = len(curCmd.redirects) - 1
 		case tokWord:
 			if pending >= 0 {
-				result.redirects[pending].file = t.text
+				curCmd.redirects[pending].file = t.text
 				pending = -1
 			} else {
 				words = append(words, t.text)
@@ -203,9 +234,19 @@ func (s *Shell) parseCommand(cmdString string) CmdInput {
 		}
 	}
 
-	if len(words) > 0 {
-		result.command = words[0]
-		result.args = words[1:]
+	if sawPipe || len(words) > 0 || len(curCmd.redirects) > 0 {
+		finishCmd()
 	}
-	return result
+
+	// Every stage of a pipeline needs a command. A single command is left alone so that
+	// empty input and a lone "&" still parse to "no commands".
+	if len(result.commands) > 1 {
+		for _, c := range result.commands {
+			if c.name == "" {
+				return CmdInput{}, errEmptyPipeSegment
+			}
+		}
+	}
+
+	return result, nil
 }

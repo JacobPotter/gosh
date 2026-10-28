@@ -266,8 +266,8 @@ func TestHandleBuiltins_Default(t *testing.T) {
 
 func TestHandleBuiltins_Jobs(t *testing.T) {
 	shell := &Shell{jobs: []job{
-		{command: "first-command", args: []string{"--flag", "value"}, pid: 123, jobNum: 1},
-		{command: "second-command", pid: 456, jobNum: 2},
+		{commands: []Command{{name: "first-command", args: []string{"--flag", "value"}}}, pid: 123, jobNum: 1},
+		{commands: []Command{{name: "second-command"}}, pid: 456, jobNum: 2},
 	}}
 
 	out, err := shell.handleBuiltins(Jobs, nil, nil, nil)
@@ -284,8 +284,8 @@ func TestHandleBuiltins_Jobs(t *testing.T) {
 
 func TestHandleBuiltins_Jobs_State(t *testing.T) {
 	shell := &Shell{jobs: []job{
-		{command: "finished", pid: 1, jobNum: 1, cmd: finishedCmd(t)},
-		{command: "running", pid: 2, jobNum: 2, cmd: runningCmd(t)},
+		{commands: []Command{{name: "finished"}}, pid: 1, jobNum: 1, cmd: finishedCmd(t)},
+		{commands: []Command{{name: "running"}}, pid: 2, jobNum: 2, cmd: runningCmd(t)},
 	}}
 
 	out, err := shell.handleBuiltins(Jobs, nil, nil, nil)
@@ -389,21 +389,27 @@ func TestExecuteJobs(t *testing.T) {
 		},
 		{
 			name:          "one job with args",
-			jobs:          []job{{command: "sleep", args: []string{"10"}, pid: 42, jobNum: 1}},
+			jobs:          []job{{commands: []Command{{name: "sleep", args: []string{"10"}}}, pid: 42, jobNum: 1}},
 			want:          "[1]+ " + padString("Running", 24) + "sleep 10 \n",
 			wantRemaining: []int{1},
 		},
 		{
 			name:          "job without args",
-			jobs:          []job{{command: "sleep", pid: 42, jobNum: 1}},
+			jobs:          []job{{commands: []Command{{name: "sleep"}}, pid: 42, jobNum: 1}},
 			want:          "[1]+ " + padString("Running", 24) + "sleep \n",
+			wantRemaining: []int{1},
+		},
+		{
+			name:          "pipeline job shows every stage",
+			jobs:          []job{{commands: []Command{{name: "a", args: []string{"x"}}, {name: "b"}}, pid: 42, jobNum: 1}},
+			want:          "[1]+ " + padString("Running", 24) + "a x | b \n",
 			wantRemaining: []int{1},
 		},
 		{
 			name: "multiple jobs",
 			jobs: []job{
-				{command: "first", args: []string{"a", "b"}, pid: 42, jobNum: 1},
-				{command: "second", pid: 43, jobNum: 2},
+				{commands: []Command{{name: "first", args: []string{"a", "b"}}}, pid: 42, jobNum: 1},
+				{commands: []Command{{name: "second"}}, pid: 43, jobNum: 2},
 			},
 			want: "[1]- " + padString("Running", 24) + "first a b \n" +
 				"[2]+ " + padString("Running", 24) + "second \n",
@@ -412,9 +418,9 @@ func TestExecuteJobs(t *testing.T) {
 		{
 			name: "three jobs mark current previous and older",
 			jobs: []job{
-				{command: "first", pid: 42, jobNum: 1},
-				{command: "second", args: []string{"x"}, pid: 43, jobNum: 2},
-				{command: "third", pid: 44, jobNum: 3},
+				{commands: []Command{{name: "first"}}, pid: 42, jobNum: 1},
+				{commands: []Command{{name: "second", args: []string{"x"}}}, pid: 43, jobNum: 2},
+				{commands: []Command{{name: "third"}}, pid: 44, jobNum: 3},
 			},
 			want: "[1]  " + padString("Running", 24) + "first \n" +
 				"[2]- " + padString("Running", 24) + "second x \n" +
@@ -423,27 +429,27 @@ func TestExecuteJobs(t *testing.T) {
 		},
 		{
 			name:          "job without cmd is reported as running",
-			jobs:          []job{{command: "detached", pid: 42, jobNum: 1}},
+			jobs:          []job{{commands: []Command{{name: "detached"}}, pid: 42, jobNum: 1}},
 			want:          "[1]+ " + padString("Running", 24) + "detached \n",
 			wantRemaining: []int{1},
 		},
 		{
 			name:          "job whose process has exited is reported as done and pruned",
-			jobs:          []job{{command: "true", pid: 42, jobNum: 1, cmd: finishedCmd(t)}},
+			jobs:          []job{{commands: []Command{{name: "true"}}, pid: 42, jobNum: 1, cmd: finishedCmd(t)}},
 			want:          "[1]+ " + padString("Done", 24) + "true \n",
 			wantRemaining: nil,
 		},
 		{
 			name:          "job whose process is still running is reported as running",
-			jobs:          []job{{command: "sleep", args: []string{"30"}, pid: 42, jobNum: 1, cmd: runningCmd(t)}},
+			jobs:          []job{{commands: []Command{{name: "sleep", args: []string{"30"}}}, pid: 42, jobNum: 1, cmd: runningCmd(t)}},
 			want:          "[1]+ " + padString("Running", 24) + "sleep 30 \n",
 			wantRemaining: []int{1},
 		},
 		{
 			name: "mixed done and running jobs",
 			jobs: []job{
-				{command: "finished", pid: 42, jobNum: 1, cmd: finishedCmd(t)},
-				{command: "running", pid: 43, jobNum: 2, cmd: runningCmd(t)},
+				{commands: []Command{{name: "finished"}}, pid: 42, jobNum: 1, cmd: finishedCmd(t)},
+				{commands: []Command{{name: "running"}}, pid: 43, jobNum: 2, cmd: runningCmd(t)},
 			},
 			want: "[1]- " + padString("Done", 24) + "finished \n" +
 				"[2]+ " + padString("Running", 24) + "running \n",
@@ -452,8 +458,8 @@ func TestExecuteJobs(t *testing.T) {
 		{
 			name: "all jobs finished leaves no jobs",
 			jobs: []job{
-				{command: "first", pid: 42, jobNum: 1, cmd: finishedCmd(t)},
-				{command: "second", pid: 43, jobNum: 2, done: closedDone()},
+				{commands: []Command{{name: "first"}}, pid: 42, jobNum: 1, cmd: finishedCmd(t)},
+				{commands: []Command{{name: "second"}}, pid: 43, jobNum: 2, done: closedDone()},
 			},
 			want: "[1]- " + padString("Done", 24) + "first \n" +
 				"[2]+ " + padString("Done", 24) + "second \n",
@@ -462,9 +468,9 @@ func TestExecuteJobs(t *testing.T) {
 		{
 			name: "finished job in the middle is pruned and order is preserved",
 			jobs: []job{
-				{command: "first", pid: 42, jobNum: 1, cmd: runningCmd(t)},
-				{command: "second", pid: 43, jobNum: 2, cmd: finishedCmd(t)},
-				{command: "third", pid: 44, jobNum: 3, cmd: runningCmd(t)},
+				{commands: []Command{{name: "first"}}, pid: 42, jobNum: 1, cmd: runningCmd(t)},
+				{commands: []Command{{name: "second"}}, pid: 43, jobNum: 2, cmd: finishedCmd(t)},
+				{commands: []Command{{name: "third"}}, pid: 44, jobNum: 3, cmd: runningCmd(t)},
 			},
 			want: "[1]  " + padString("Running", 24) + "first \n" +
 				"[2]- " + padString("Done", 24) + "second \n" +
@@ -473,13 +479,13 @@ func TestExecuteJobs(t *testing.T) {
 		},
 		{
 			name:          "job with closed done channel is reported as done and pruned",
-			jobs:          []job{{command: "reaped", pid: 42, jobNum: 1, cmd: runningCmd(t), done: closedDone()}},
+			jobs:          []job{{commands: []Command{{name: "reaped"}}, pid: 42, jobNum: 1, cmd: runningCmd(t), done: closedDone()}},
 			want:          "[1]+ " + padString("Done", 24) + "reaped \n",
 			wantRemaining: nil,
 		},
 		{
 			name:          "job with open done channel is reported as running even if ProcessState is set",
-			jobs:          []job{{command: "pending", pid: 42, jobNum: 1, cmd: finishedCmd(t), done: make(chan error)}},
+			jobs:          []job{{commands: []Command{{name: "pending"}}, pid: 42, jobNum: 1, cmd: finishedCmd(t), done: make(chan error)}},
 			want:          "[1]+ " + padString("Running", 24) + "pending \n",
 			wantRemaining: []int{1},
 		},
@@ -529,9 +535,9 @@ func TestReapJobs(t *testing.T) {
 		{
 			name: "all running leaves jobs unchanged",
 			jobs: []job{
-				{command: "detached", pid: 42, jobNum: 1},
-				{command: "sleep", pid: 43, jobNum: 2, cmd: runningCmd(t)},
-				{command: "pending", pid: 44, jobNum: 3, cmd: finishedCmd(t), done: make(chan error)},
+				{commands: []Command{{name: "detached"}}, pid: 42, jobNum: 1},
+				{commands: []Command{{name: "sleep"}}, pid: 43, jobNum: 2, cmd: runningCmd(t)},
+				{commands: []Command{{name: "pending"}}, pid: 44, jobNum: 3, cmd: finishedCmd(t), done: make(chan error)},
 			},
 			wantFinished:  nil,
 			wantRemaining: []int{1, 2, 3},
@@ -539,8 +545,8 @@ func TestReapJobs(t *testing.T) {
 		{
 			name: "all finished empties jobs",
 			jobs: []job{
-				{command: "first", pid: 42, jobNum: 1, cmd: finishedCmd(t)},
-				{command: "second", pid: 43, jobNum: 2, done: closedDone()},
+				{commands: []Command{{name: "first"}}, pid: 42, jobNum: 1, cmd: finishedCmd(t)},
+				{commands: []Command{{name: "second"}}, pid: 43, jobNum: 2, done: closedDone()},
 			},
 			wantFinished:  []int{1, 2},
 			wantRemaining: nil,
@@ -548,9 +554,9 @@ func TestReapJobs(t *testing.T) {
 		{
 			name: "finished job in the middle is removed and order is preserved",
 			jobs: []job{
-				{command: "first", pid: 42, jobNum: 1, cmd: runningCmd(t)},
-				{command: "second", pid: 43, jobNum: 2, cmd: finishedCmd(t)},
-				{command: "third", pid: 44, jobNum: 3, cmd: runningCmd(t)},
+				{commands: []Command{{name: "first"}}, pid: 42, jobNum: 1, cmd: runningCmd(t)},
+				{commands: []Command{{name: "second"}}, pid: 43, jobNum: 2, cmd: finishedCmd(t)},
+				{commands: []Command{{name: "third"}}, pid: 44, jobNum: 3, cmd: runningCmd(t)},
 			},
 			wantFinished:  []int{2},
 			wantRemaining: []int{1, 3},

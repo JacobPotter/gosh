@@ -127,6 +127,51 @@ func TestIntegration_UnknownCommand(t *testing.T) {
 	}
 }
 
+func TestIntegration_Pipeline(t *testing.T) {
+	res := runShell(t, "echo pipeline works | tr a-z A-Z\n")
+
+	if res.exitCode != 0 {
+		t.Errorf("exit code = %d, want 0 (stderr %q)", res.exitCode, res.stderr)
+	}
+	if !strings.Contains(res.stdout, "PIPELINE WORKS\n") {
+		t.Errorf("stdout = %q, want it to contain %q", res.stdout, "PIPELINE WORKS\n")
+	}
+}
+
+func TestIntegration_ExitInPipelineDoesNotExitShell(t *testing.T) {
+	res := runShell(t, "exit | cat\necho alive\n")
+
+	if res.exitCode != 0 {
+		t.Errorf("exit code = %d, want 0 (stderr %q)", res.exitCode, res.stderr)
+	}
+	if !strings.Contains(res.stdout, "alive\n") {
+		t.Errorf("stdout = %q, want it to contain %q", res.stdout, "alive\n")
+	}
+}
+
+func TestIntegration_CommandErrorsDoNotStopShell(t *testing.T) {
+	binDir := t.TempDir()
+	fail := filepath.Join(binDir, "fail")
+	if err := os.WriteFile(fail, []byte("#!/bin/sh\nexit 7\n"), 0755); err != nil {
+		t.Fatalf("write fail command: %v", err)
+	}
+	pathEnv := "PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH")
+
+	res := runShell(t, "| echo invalid\necho after syntax error\nfail\necho after non-zero exit\n", pathEnv)
+
+	if res.exitCode != 0 {
+		t.Errorf("exit code = %d, want 0 (stderr %q)", res.exitCode, res.stderr)
+	}
+	if !strings.Contains(res.stderr, "syntax error near unexpected token `|'") {
+		t.Errorf("stderr = %q, want a pipeline syntax error", res.stderr)
+	}
+	for _, output := range []string{"after syntax error\n", "after non-zero exit\n"} {
+		if !strings.Contains(res.stdout, output) {
+			t.Errorf("stdout = %q, want it to contain %q", res.stdout, output)
+		}
+	}
+}
+
 func TestIntegration_ExternalCommand(t *testing.T) {
 	binDir := t.TempDir()
 	tool := filepath.Join(binDir, "shout")

@@ -9,20 +9,56 @@ import (
 	"os/exec"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 
 	"github.com/chzyer/readline"
 )
 
 type job struct {
-	command string
-	args    []string
-	pid     int
-	jobNum  int
-	cmd     *exec.Cmd
+	commands []Command
+	pid      int
+	jobNum   int
+	cmd      *exec.Cmd
 	// done receives the result of cmd.Wait and is then closed by the background reaper goroutine,
 	// so it reports completion on every receive rather than only to the first receiver.
 	done chan error
+}
+
+func (j job) display() string {
+	stages := make([]string, 0, len(j.commands))
+	for _, cmd := range j.commands {
+		parts := make([]string, 0, 1+len(cmd.args))
+		if cmd.name != "" {
+			parts = append(parts, cmd.name)
+		}
+		parts = append(parts, cmd.args...)
+		stages = append(stages, strings.Join(parts, " "))
+	}
+	return strings.Join(stages, " | ")
+}
+
+type syncWriter struct {
+	mu sync.Mutex
+	w  io.Writer
+}
+
+func (w *syncWriter) Write(p []byte) (int, error) {
+	w.mu.Lock()
+	defer w.mu.Unlock()
+	return w.w.Write(p)
+}
+
+func syncStream(w io.Writer) io.Writer {
+	if w == nil {
+		return nil
+	}
+	switch w.(type) {
+	case *os.File, *syncWriter:
+		return w
+	default:
+		return &syncWriter{w: w}
+	}
 }
 
 // executable represents a resolvable shell executable, either a shell builtin or binary on disk.
@@ -42,6 +78,7 @@ type Shell struct {
 	jobCount    int
 	jobs        []job
 	vars        map[string]string
+	inSubshell  bool
 }
 
 // NewShell constructs a new Shell instance with the provided standard streams and initializes executable discovery.
@@ -55,6 +92,8 @@ func NewShell(stdin io.Reader, stdout, stderr io.Writer) *Shell {
 	if stderr == nil {
 		stderr = os.Stderr
 	}
+	stdout = syncStream(stdout)
+	stderr = syncStream(stderr)
 
 	var stdinCloser io.ReadCloser
 	var ok bool
@@ -107,6 +146,27 @@ func NewShell(stdin io.Reader, stdout, stderr io.Writer) *Shell {
 	}
 }
 
+func (s *Shell) subshell() *Shell {
+	executables := make(map[string]executable, len(s.executables))
+	for name, executable := range s.executables {
+		executables[name] = executable
+	}
+	vars := make(map[string]string, len(s.vars))
+	for name, value := range s.vars {
+		vars[name] = value
+	}
+
+	return &Shell{
+		executables: executables,
+		stdout:      s.stdout,
+		stderr:      s.stderr,
+		jobCount:    s.jobCount,
+		jobs:        append([]job(nil), s.jobs...),
+		vars:        vars,
+		inSubshell:  true,
+	}
+}
+
 // Close releases any resources held by the readline instance.
 func (s *Shell) Close() error {
 	if s.rl != nil {
@@ -142,110 +202,262 @@ func (s *Shell) Run() error {
 			continue
 		}
 
-		c := s.parseCommand(line)
-		if c.command == "" {
+		c, err := s.parseCommand(line)
+
+		if err != nil {
+			_, _ = fmt.Fprintln(s.stderr, err)
 			continue
 		}
 
-		_ = s.executeCommand(c)
+		if len(c.commands) == 0 {
+			continue
+		}
+
+		_ = s.executeCommands(c)
 	}
 }
 
-// executeCommand runs a parsed command (either builtin or external binary),
-// setting up any requested stdout or stderr file redirections safely.
-func (s *Shell) executeCommand(c CmdInput) (err error) {
-	if c.command == "" {
+// executeCommands runs a parsed input line: nothing, a single command, or a pipeline.
+func (s *Shell) executeCommands(c CmdInput) error {
+	s.ensureSyncStreams()
+	switch len(c.commands) {
+	case 0:
 		return nil
+	case 1:
+		return s.runSingle(c.commands[0], c.backgroundCmd)
+	default:
+		return s.runPipeline(c.commands, c.backgroundCmd)
 	}
+}
 
-	e, ok := s.executables[c.command]
-	if !ok {
-		_, _ = fmt.Fprintf(s.stderr, "%s: not found\n", c.command)
-		return nil
-	}
+func (s *Shell) ensureSyncStreams() {
+	s.stdout = syncStream(s.stdout)
+	s.stderr = syncStream(s.stderr)
+}
 
-	stdoutWriter := s.stdout
-	stderrWriter := s.stderr
-	var redirectFiles []*os.File
-	defer func() {
-		for _, f := range redirectFiles {
+// openRedirects opens every redirect target in source order (so each file is created or
+// truncated, as in bash) and returns the writers the command should use. The last redirect of a
+// stream wins. closeAll must be called once the command is finished.
+func (s *Shell) openRedirects(redirects []redirect, stdout, stderr io.Writer) (outW, errW io.Writer, closeAll func(), err error) {
+	outW, errW = stdout, stderr
+	var files []*os.File
+	closeAll = func() {
+		for _, f := range files {
 			_ = f.Close()
 		}
-	}()
+	}
 
-	// Open every redirect target in source order so each named file is created or truncated, as
-	// in bash. When the same stream is redirected more than once, the last redirect wins.
-	for _, r := range c.redirects {
+	for _, r := range redirects {
 		flags := os.O_CREATE | os.O_WRONLY
 		if r.append {
 			flags |= os.O_APPEND
 		} else {
 			flags |= os.O_TRUNC
 		}
-		// Open the file with O_CREATE|O_WRONLY and either O_APPEND or O_TRUNC to ensure
-		// correct output redirection semantics while maintaining standard permissions.
-		redirectFile, openErr := os.OpenFile(r.file, flags, 0644)
+		f, openErr := os.OpenFile(r.file, flags, 0644)
 		if openErr != nil {
 			_, _ = fmt.Fprintf(s.stderr, "Error creating file %s: %s\n", r.file, openErr.Error())
-			return openErr
+			closeAll()
+			return nil, nil, func() {}, openErr
 		}
-		redirectFiles = append(redirectFiles, redirectFile)
+		files = append(files, f)
 
 		if r.stderr {
-			stderrWriter = redirectFile
+			errW = f
 		} else {
-			stdoutWriter = redirectFile
+			outW = f
 		}
+	}
+	return outW, errW, closeAll, nil
+}
+
+// runBuiltin runs a builtin and writes its output and error to the given writers.
+func (s *Shell) runBuiltin(cmd Command, stdout, stderr io.Writer) error {
+	out, builtinErr := s.handleBuiltins(builtin(cmd.name), cmd.args, stdout, stderr)
+	if out != "" {
+		if _, err := fmt.Fprint(stdout, out); err != nil {
+			return err
+		}
+	}
+	if builtinErr != nil {
+		if _, err := fmt.Fprintln(stderr, builtinErr.Error()); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// startBackground starts cmdExec detached, reaps it in a goroutine, and registers a job.
+func (s *Shell) startBackground(cmd Command, cmdExec *exec.Cmd) error {
+	cmdExec.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
+	if err := cmdExec.Start(); err != nil {
+		return err
+	}
+	done := make(chan error, 1)
+	go func() {
+		defer close(done)
+		done <- cmdExec.Wait()
+	}()
+	s.jobCount++
+	pid := cmdExec.Process.Pid
+	s.jobs = append(s.jobs, job{commands: []Command{cmd}, pid: pid, jobNum: s.jobCount, cmd: cmdExec, done: done})
+	fmt.Fprintf(s.stdout, "[%d] %d\n", s.jobCount, pid)
+	return nil
+}
+
+// runSingle is the original single-command behavior.
+func (s *Shell) runSingle(cmd Command, background bool) error {
+	if cmd.name == "" {
+		return nil
+	}
+
+	e, ok := s.executables[cmd.name]
+	if !ok {
+		_, _ = fmt.Fprintf(s.stderr, "%s: not found\n", cmd.name)
+		return nil
+	}
+
+	stdout, stderr, closeFiles, err := s.openRedirects(cmd.redirects, s.stdout, s.stderr)
+	if err != nil {
+		return err
+	}
+	defer closeFiles()
+
+	if e.builtin {
+		return s.runBuiltin(cmd, stdout, stderr)
+	}
+
+	cmdExec := exec.Command(cmd.name, cmd.args...)
+	cmdExec.Stdout = stdout
+	cmdExec.Stderr = stderr
+	if background {
+		return s.startBackground(cmd, cmdExec)
+	}
+	return cmdExec.Run()
+}
+
+// startStage starts one stage of a pipeline and returns a wait function and the process PID.
+// owned are the pipe ends this stage is responsible for closing; they are closed on every path.
+func (s *Shell) startStage(cmd Command, in io.Reader, out, errW io.Writer, owned []io.Closer) (wait func() error, pid int, err error) {
+	closeOwned := func() {
+		for _, c := range owned {
+			_ = c.Close()
+		}
+	}
+
+	e, ok := s.executables[cmd.name]
+	if !ok {
+		_, _ = fmt.Fprintf(s.stderr, "%s: not found\n", cmd.name)
+		closeOwned() // downstream sees EOF instead of hanging
+		return func() error { return nil }, 0, nil
+	}
+
+	// Redirects are applied after the pipe is chosen, so `echo hi > f | cat` sends
+	// nothing to cat, as in bash.
+	out, errW, closeFiles, err := s.openRedirects(cmd.redirects, out, errW)
+	if err != nil {
+		closeOwned()
+		return nil, 0, err
 	}
 
 	if e.builtin {
-		out, builtinErr := s.handleBuiltins(builtin(c.command), c.args, stdoutWriter, stderrWriter)
-		if out != "" {
-			_, err = fmt.Fprint(stdoutWriter, out)
-
-			if err != nil {
-				return err
-			}
-		}
-		if builtinErr != nil {
-			_, err = fmt.Fprintln(stderrWriter, builtinErr.Error())
-			if err != nil {
-				return err
-			}
-		}
-	} else {
-		cmdExec := exec.Command(c.command, c.args...)
-		cmdExec.Stdout = stdoutWriter
-		cmdExec.Stderr = stderrWriter
-		if c.backgroundCmd {
-			cmdExec.SysProcAttr = &syscall.SysProcAttr{
-				Setsid: true,
-			}
-			err = cmdExec.Start()
-			if err != nil {
-				return err
-			}
-			// Reap the child in the background so it does not linger as a zombie. The Wait result is
-			// buffered and the channel is then closed so the job state can be checked any number of
-			// times without racing with Wait and without the reaper blocking on a receiver.
-			done := make(chan error, 1)
-			go func() {
-				defer close(done)
-				done <- cmdExec.Wait()
-			}()
-			s.jobCount++
-			childPID := cmdExec.Process.Pid
-			s.jobs = append(s.jobs, job{command: c.command, args: c.args, pid: childPID, jobNum: s.jobCount, cmd: cmdExec, done: done})
-			fmt.Fprintf(s.stdout, "[%d] %d\n", s.jobCount, childPID)
-		} else {
-			err = cmdExec.Run()
-			if err != nil {
-				return err
-			}
-		}
+		stageShell := s.subshell()
+		done := make(chan error, 1)
+		go func() {
+			defer closeOwned()
+			defer closeFiles()
+			done <- stageShell.runBuiltin(cmd, out, errW)
+		}()
+		return func() error { return <-done }, 0, nil
 	}
 
-	return err
+	c := exec.Command(cmd.name, cmd.args...)
+	c.Stdin, c.Stdout, c.Stderr = in, out, errW
+	if err := c.Start(); err != nil {
+		closeFiles()
+		closeOwned()
+		return nil, 0, err
+	}
+	closeOwned() // the child holds its own copies now
+	return func() error {
+		defer closeFiles()
+		return c.Wait()
+	}, c.Process.Pid, nil
+}
+
+// runPipeline connects cmds with OS pipes: stage i's stdout feeds stage i+1's stdin.
+func (s *Shell) runPipeline(cmds []Command, background bool) error {
+	var (
+		waits    []func() error
+		prev     *os.File // read end feeding the next stage
+		firstErr error
+		pid      int
+	)
+
+	for i, cmd := range cmds {
+		// Don't assign a nil *os.File to an io.Reader: that yields a non-nil interface.
+		var in io.Reader
+		var owned []io.Closer
+		if prev != nil {
+			in = prev
+			owned = append(owned, prev)
+		}
+
+		var out io.Writer = s.stdout
+		var next *os.File
+		if i < len(cmds)-1 {
+			pr, pw, err := os.Pipe()
+			if err != nil {
+				if prev != nil {
+					_ = prev.Close()
+				}
+				firstErr = err
+				break
+			}
+			out, next = pw, pr
+			owned = append(owned, pw)
+		}
+
+		wait, stagePID, err := s.startStage(cmd, in, out, s.stderr, owned)
+		if err != nil {
+			if next != nil {
+				_ = next.Close()
+			}
+			firstErr = err
+			break
+		}
+		waits = append(waits, wait)
+		if stagePID != 0 {
+			pid = stagePID
+		}
+		prev = next
+	}
+
+	waitAll := func() error {
+		var last error
+		for _, w := range waits {
+			last = w() // the pipeline's status is the last stage's
+		}
+		return last
+	}
+
+	if background {
+		done := make(chan error, 1)
+		go func() {
+			defer close(done)
+			done <- waitAll()
+		}()
+		s.jobCount++
+		s.jobs = append(s.jobs, job{commands: append([]Command(nil), cmds...), pid: pid, jobNum: s.jobCount, done: done})
+		fmt.Fprintf(s.stdout, "[%d] %d\n", s.jobCount, pid)
+		return firstErr
+	}
+
+	lastErr := waitAll()
+	if firstErr != nil {
+		return firstErr
+	}
+	return lastErr
 }
 
 // reapJobs removes every finished job from s.jobs, preserving the order of the jobs that are
@@ -288,11 +500,6 @@ func (s *Shell) formatJobs(showRunning bool) string {
 		case total > 0 && i == total-2:
 			marker = "-"
 		}
-		parts := make([]string, 0, 1+len(j.args))
-		if j.command != "" {
-			parts = append(parts, j.command)
-		}
-		parts = append(parts, j.args...)
 		jobState := "Running"
 		if doneMap[j.jobNum] {
 			jobState = "Done"
@@ -300,7 +507,7 @@ func (s *Shell) formatJobs(showRunning bool) string {
 		if !showRunning && jobState == "Running" {
 			continue
 		}
-		fmt.Fprintf(&b, "[%d]%s %s%s \n", j.jobNum, marker, padString(jobState, 24), strings.Join(parts, " "))
+		fmt.Fprintf(&b, "[%d]%s %s%s \n", j.jobNum, marker, padString(jobState, 24), j.display())
 	}
 	return b.String()
 }
