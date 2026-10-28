@@ -855,13 +855,6 @@ func TestExecuteDeclare(t *testing.T) {
 			wantVars: map[string]string{"a": "0"},
 		},
 		{
-			name:     "empty value is rejected",
-			setup:    map[string]string{"x": "1"},
-			args:     []string{"x="},
-			wantErr:  "declare: invalid variable declaration format",
-			wantVars: map[string]string{"x": "1"},
-		},
-		{
 			name:     "empty name is rejected",
 			args:     []string{"=1"},
 			wantErr:  "declare: invalid variable declaration format",
@@ -878,6 +871,40 @@ func TestExecuteDeclare(t *testing.T) {
 			args:     []string{"-x"},
 			wantErr:  "declare: invalid variable declaration format",
 			wantVars: map[string]string{},
+		},
+		{
+			name:     "name starting with a letter is accepted",
+			args:     []string{"xyz=1"},
+			wantVars: map[string]string{"xyz": "1"},
+		},
+		{
+			name:     "name starting with an underscore is accepted",
+			args:     []string{"_x=1"},
+			wantVars: map[string]string{"_x": "1"},
+		},
+		{
+			name:     "name with digits after the first character is accepted",
+			args:     []string{"x1=2"},
+			wantVars: map[string]string{"x1": "2"},
+		},
+		{
+			name:     "name starting with a digit is rejected",
+			args:     []string{"1x=2"},
+			wantErr:  "declare: `1x=2': not a valid identifier",
+			wantVars: map[string]string{},
+		},
+		{
+			name:     "name starting with a dash is rejected",
+			args:     []string{"-x=1"},
+			wantErr:  "declare: `-x=1': not a valid identifier",
+			wantVars: map[string]string{},
+		},
+		{
+			name:     "invalid identifier does not overwrite an existing variable",
+			setup:    map[string]string{"x": "1"},
+			args:     []string{"1x=2"},
+			wantErr:  "declare: `1x=2': not a valid identifier",
+			wantVars: map[string]string{"x": "1"},
 		},
 	}
 

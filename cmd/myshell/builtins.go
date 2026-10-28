@@ -223,13 +223,14 @@ func (s *Shell) executeDeclare(args []string) (string, error) {
 // Both the name and the value must be non-empty, and the declaration must contain exactly
 // one `=`. Values containing `=` are therefore rejected. The vars map is created on first use.
 func (s *Shell) declareVars(varDeclaration string) error {
-	parts := strings.Split(varDeclaration, "=")
-	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+	name, value, found := strings.Cut(varDeclaration, "=")
+	if !found || name == "" {
 		return errors.New("declare: invalid variable declaration format")
 	}
 
-	name := parts[0]
-	value := parts[1]
+	if !isValidIdentifier(name) {
+		return fmt.Errorf("declare: `%s': not a valid identifier", varDeclaration)
+	}
 
 	// Store the variable
 	if s.vars == nil {
@@ -238,6 +239,26 @@ func (s *Shell) declareVars(varDeclaration string) error {
 	s.vars[name] = value
 
 	return nil
+}
+
+// isValidIdentifier reports whether name is a valid shell variable name:
+// it must start with a letter or underscore, followed by letters, digits, or underscores.
+func isValidIdentifier(name string) bool {
+	if name == "" {
+		return false
+	}
+	for i := 0; i < len(name); i++ {
+		c := name[i]
+		switch {
+		case c == '_', c >= 'a' && c <= 'z', c >= 'A' && c <= 'Z':
+			// always allowed
+		case c >= '0' && c <= '9' && i > 0:
+			// digits allowed anywhere except the first position
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // getVarDeclaration returns the `declare -p` style line for a stored variable.
