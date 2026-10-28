@@ -291,10 +291,6 @@ func (s *Shell) formatJobs(showRunning bool) string {
 	return b.String()
 }
 
-func (s *Shell) executeDeclare(args []string) (string, error) {
-	return "", nil
-}
-
 // finished reports whether the job's process has exited. When a done channel is present it is
 // used as the source of truth, since cmd.ProcessState is written concurrently by the reaper goroutine.
 func (j job) finished() bool {

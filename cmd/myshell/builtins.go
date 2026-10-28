@@ -191,6 +191,20 @@ func (s *Shell) executeComplete(args []string, stdoutWriter io.Writer, stderrWri
 	return "", nil
 }
 
+func (s *Shell) executeDeclare(args []string) (string, error) {
+
+	switch args[0] {
+	case "-p":
+		if len(args) == 1 {
+			return "", errors.New("declare: option requires an argument")
+		}
+		return "", fmt.Errorf("declare: %s: not found", args[1])
+
+	}
+
+	return "", nil
+}
+
 func (s *Shell) printCompletionSpecs(commands []string, stdoutWriter io.Writer, stderrWriter io.Writer) {
 	for _, cmd := range commands {
 		exec, ok := s.executables[cmd]
