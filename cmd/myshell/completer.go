@@ -7,6 +7,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 )
 
@@ -139,14 +140,23 @@ func (c *ShellCompleter) completeArgument(typed string, cmdName string, exec exe
 
 	if exec.completerScript != "" {
 
-		return c.resolve(currentArg(typed), c.candidatesFromScript(exec.completerScript, cmdName, currentArg(typed), previousArg(typed)), typed)
+		return c.resolve(currentArg(typed), c.candidatesFromScript(exec.completerScript, cmdName, typed), typed)
 	}
 
 	return c.completePath(typed)
 }
 
-func (c *ShellCompleter) candidatesFromScript(script string, cmdName string, typed string, prevWord string) []candidate {
-	completerExec := exec.Command(script, cmdName, typed, prevWord)
+func (c *ShellCompleter) candidatesFromScript(script string, cmdName string, line string) []candidate {
+
+	currentWord := currentArg(line)
+
+	prevWord := previousArg(line)
+
+	bytePos := len(line)
+
+	completerExec := exec.Command(script, cmdName, currentWord, prevWord)
+
+	completerExec.Env = append(os.Environ(), "COMP_POINT="+strconv.Itoa(bytePos), "COMP_LINE="+line)
 
 	outputBytes, err := completerExec.Output()
 
