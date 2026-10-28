@@ -27,6 +27,8 @@ const (
 	Jobs builtin = "jobs"
 	// Complete registers a completion specification for a command.
 	Complete builtin = "complete"
+	// Declare declares variables and functions.
+	Declare builtin = "declare"
 )
 
 var builtins = []builtin{
@@ -37,6 +39,7 @@ var builtins = []builtin{
 	Cd,
 	Jobs,
 	Complete,
+	Declare,
 }
 
 // handleBuiltins routes execution of a builtin command to its specialized handler.
@@ -56,6 +59,8 @@ func (s *Shell) handleBuiltins(cmd builtin, args []string, stdoutWriter io.Write
 		return s.executeJobs()
 	case Complete:
 		return s.executeComplete(args, stdoutWriter, stderrWriter)
+	case Declare:
+		return s.executeDeclare(args)
 	default:
 		return "", nil
 	}
