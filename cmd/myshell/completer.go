@@ -139,14 +139,14 @@ func (c *ShellCompleter) completeArgument(typed string, cmdName string, exec exe
 
 	if exec.completerScript != "" {
 
-		return c.resolve(currentArg(typed), c.candidatesFromScript(exec.completerScript), typed)
+		return c.resolve(currentArg(typed), c.candidatesFromScript(exec.completerScript, cmdName, currentArg(typed), previousArg(typed)), typed)
 	}
 
 	return c.completePath(typed)
 }
 
-func (c *ShellCompleter) candidatesFromScript(script string) []candidate {
-	completerExec := exec.Command(script)
+func (c *ShellCompleter) candidatesFromScript(script string, cmdName string, typed string, prevWord string) []candidate {
+	completerExec := exec.Command(script, cmdName, typed, prevWord)
 
 	outputBytes, err := completerExec.Output()
 
@@ -368,6 +368,16 @@ func currentArg(typed string) string {
 	}
 	// Everything after the separator is the current word.
 	return typed[lastSpace+1:]
+}
+
+// previousArg extracts the last complete argument before the current one from the given typed input string.
+func previousArg(typed string) string {
+	current := currentArg(typed)
+	beforeCurrent := strings.TrimRight(typed[:len(typed)-len(current)], " \t")
+	if beforeCurrent == "" {
+		return ""
+	}
+	return currentArg(beforeCurrent)
 }
 
 // splitPath separates an argument into its directory and final path components.
