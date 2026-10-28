@@ -23,12 +23,16 @@ import (
 //     - one match          -> insert it,
 //     - shared prefix      -> insert the shared part,
 //     - still ambiguous    -> ring the bell, then list matches on the next Tab.
+//
+// Argument completion is delegated to an external completer script when the command has
+// one registered through the `complete -C` built-in (executable.completerScript);
+// otherwise it falls back to filesystem path completion.
 type ShellCompleter struct {
-	executables map[string]executable
-	output      io.Writer // bells and match lists go here (usually stderr)
-	lastLine    string    // previous completed line; used to detect input changes
-	lastPos     int       // previous cursor position
-	tabCount    int       // consecutive Tabs on the same ambiguous prefix (0 or 1)
+	executables map[string]executable // built-ins and PATH commands, plus any registered completer scripts
+	output      io.Writer             // bells and match lists go here (usually stderr)
+	lastLine    string                // previous completed line; used to detect input changes
+	lastPos     int                   // previous cursor position
+	tabCount    int                   // consecutive Tabs on the same ambiguous prefix (0 or 1)
 }
 
 // candidate describes a completion value, its listing text, and its unique-match terminator.
@@ -94,13 +98,17 @@ func (c *ShellCompleter) Do(line []rune, pos int) (newLine [][]rune, length int)
 		return c.resolve(trimmedLeft, c.commandCandidates(trimmedLeft), sub)
 	}
 
+	// Past the first word: look up the command so completeArgument can use its
+	// registered completer script, if any. The name is unescaped to match map keys.
 	commandName := unescapeArg(firstArg(trimmedLeft))
 	exec, ok := c.executables[commandName]
 	if !ok {
+		// Unknown command: it cannot have a completer script, so pass a zero-value
+		// executable and let completeArgument fall back to path completion.
 		return c.completeArgument(sub, commandName, executable{})
 	}
 
-	// Any later word is treated as a filesystem path.
+	// Known command: use its completer script if set, otherwise complete a path.
 	return c.completeArgument(sub, commandName, exec)
 }
 
@@ -136,28 +144,58 @@ func (c *ShellCompleter) commandCandidates(prefix string) []candidate {
 	return matches
 }
 
+// completeArgument completes a word after the command name.
+//
+// If the command has a completer script (registered with `complete -C <script> <cmd>`),
+// the script supplies the candidates and resolve handles the result like any other
+// completion. Otherwise the word is completed as a filesystem path.
+//
+//   - typed is the full text before the cursor (used for the script's COMP_LINE
+//     and redrawn after a listing).
+//   - cmdName is the unescaped command name, passed to the script as its first argument.
+//   - exec is the command's registry entry; its zero value means "no script".
 func (c *ShellCompleter) completeArgument(typed string, cmdName string, exec executable) ([][]rune, int) {
 
 	if exec.completerScript != "" {
 
+		// The prefix being extended is the current word, not the whole line.
 		return c.resolve(currentArg(typed), c.candidatesFromScript(exec.completerScript, cmdName, typed), typed)
 	}
 
 	return c.completePath(typed)
 }
 
+// candidatesFromScript runs a registered completer script and turns its output into candidates.
+//
+// The script follows the bash `complete -C` convention:
+//
+//   - argv: <script> <cmdName> <currentWord> <previousWord>
+//   - env:  COMP_LINE  = the text typed so far (up to the cursor)
+//     COMP_POINT = cursor position in COMP_LINE, in bytes (always the end of line here)
+//   - stdout: one candidate per line. The whole output is trimmed first, then each
+//     line is trimmed and blank lines are skipped.
+//
+// Each remaining line becomes a candidate whose value and display are the line text
+// and whose terminator is a space. Lines are not filtered against currentWord, so the
+// script is responsible for returning only matching completions. A script that fails
+// to start, exits non-zero, or prints nothing (or only blank lines) yields no
+// candidates, which resolve reports as a failed completion (bell).
 func (c *ShellCompleter) candidatesFromScript(script string, cmdName string, line string) []candidate {
 
+	// The word being completed and the word before it, as the script expects them.
 	currentWord := currentArg(line)
 
 	prevWord := previousArg(line)
 
+	// The cursor is always at the end of `line`, so COMP_POINT is its byte length.
 	bytePos := len(line)
 
 	completerExec := exec.Command(script, cmdName, currentWord, prevWord)
 
+	// Inherit the shell's environment and add the completion variables.
 	completerExec.Env = append(os.Environ(), "COMP_POINT="+strconv.Itoa(bytePos), "COMP_LINE="+line)
 
+	// Output captures stdout only; stderr is discarded. A non-zero exit returns an error.
 	outputBytes, err := completerExec.Output()
 
 	if err != nil {
@@ -165,14 +203,25 @@ func (c *ShellCompleter) candidatesFromScript(script string, cmdName string, lin
 	}
 
 	outputString := strings.TrimSpace(string(outputBytes))
-
 	if outputString == "" {
 		return nil
 	}
 
+	// Each non-blank line of stdout becomes one candidate. Script output is not a path,
+	// so no escaping is applied: value and display match.
 	candidates := make([]candidate, 0)
+	for _, l := range strings.Split(outputString, "\n") {
+		l = strings.TrimSpace(l)
+		if l == "" {
+			continue // skip blank lines so they do not become empty candidates
+		}
 
-	candidates = append(candidates, candidate{value: outputString, display: outputString, terminator: " "})
+		candidates = append(candidates, candidate{
+			value:      l,
+			display:    l,
+			terminator: " ",
+		})
+	}
 
 	return candidates
 
@@ -380,13 +429,24 @@ func currentArg(typed string) string {
 	return typed[lastSpace+1:]
 }
 
-// previousArg extracts the last complete argument before the current one from the given typed input string.
+// previousArg returns the word immediately before the current (possibly empty) word.
+//
+// Used as the third argument of completer scripts. Returns "" when the current word
+// is the first on the line. The result is still escaped as typed.
+//
+// Examples:
+//
+//	"git ch"    -> "git"
+//	"git commit " -> "commit"  (current word is empty)
+//	"git"       -> ""
 func previousArg(typed string) string {
 	current := currentArg(typed)
+	// Strip the current word and the whitespace separating it from the previous one.
 	beforeCurrent := strings.TrimRight(typed[:len(typed)-len(current)], " \t")
 	if beforeCurrent == "" {
-		return ""
+		return "" // nothing precedes the current word
 	}
+	// The last word of what remains is the previous argument.
 	return currentArg(beforeCurrent)
 }
 
@@ -510,12 +570,16 @@ func unescapeArg(s string) string {
 
 // firstArg returns the first shell word from typed, stopping at the first unescaped
 // space or tab. The returned word is still escaped as typed.
+//
+// Examples: `my\ cmd arg` -> `my\ cmd`, `echo` -> `echo`.
 func firstArg(typed string) string {
 	for i := 0; i < len(typed); i++ {
 		if typed[i] != ' ' && typed[i] != '\t' {
 			continue
 		}
 
+		// Same escape rule as currentArg: an odd number of preceding backslashes
+		// means the whitespace is escaped and belongs to the word.
 		numBackslashes := 0
 		for j := i - 1; j >= 0 && typed[j] == '\\'; j-- {
 			numBackslashes++
@@ -525,6 +589,7 @@ func firstArg(typed string) string {
 		}
 	}
 
+	// No unescaped whitespace: the whole input is a single word.
 	return typed
 }
 

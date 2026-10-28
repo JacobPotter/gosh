@@ -463,6 +463,179 @@ func TestPathCandidates(t *testing.T) {
 	}
 }
 
+func writeCompleterScript(t *testing.T, body string) string {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "complete.sh")
+	if err := os.WriteFile(path, []byte("#!/bin/sh\n"+body+"\n"), 0755); err != nil {
+		t.Fatalf("write completer script: %v", err)
+	}
+	return path
+}
+
+func candidateValues(candidates []candidate) []string {
+	var values []string
+	for _, c := range candidates {
+		values = append(values, c.value)
+	}
+	return values
+}
+
+func TestCandidatesFromScript_Output(t *testing.T) {
+	tests := []struct {
+		name string
+		body string
+		want []string
+	}{
+		{name: "single line", body: `printf 'alpha\n'`, want: []string{"alpha"}},
+		{name: "multiline yields one candidate per line", body: `printf 'alpha\nbeta\ngamma\n'`, want: []string{"alpha", "beta", "gamma"}},
+		{name: "blank lines and surrounding whitespace are dropped", body: `printf '\n  alpha  \n\n\tbeta\t\n   \n'`, want: []string{"alpha", "beta"}},
+		{name: "CRLF line endings are trimmed", body: `printf 'alpha\r\nbeta\r\n'`, want: []string{"alpha", "beta"}},
+		{name: "empty output yields no candidates", body: `printf ''`, want: nil},
+		{name: "blank-only output yields no candidates", body: `printf ' \n\n\t\n'`, want: nil},
+		{name: "non-zero exit yields no candidates", body: "printf 'alpha\\n'\nexit 1", want: nil},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			script := writeCompleterScript(t, tt.body)
+			completer := newShellCompleter(nil, &bytes.Buffer{})
+
+			got := candidateValues(completer.candidatesFromScript(script, "git", "git "))
+			if !reflect.DeepEqual(got, tt.want) {
+				t.Fatalf("candidatesFromScript values = %#v, want %#v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCandidatesFromScript_MissingScriptYieldsNoCandidates(t *testing.T) {
+	completer := newShellCompleter(nil, &bytes.Buffer{})
+
+	got := completer.candidatesFromScript(filepath.Join(t.TempDir(), "missing.sh"), "git", "git ")
+	if got != nil {
+		t.Fatalf("expected nil candidates for missing script, got %#v", got)
+	}
+}
+
+func TestCandidatesFromScript_MultilineCandidateTerminatorAndDisplay(t *testing.T) {
+	script := writeCompleterScript(t, `printf 'alpha\nbeta\n'`)
+	completer := newShellCompleter(nil, &bytes.Buffer{})
+
+	got := completer.candidatesFromScript(script, "git", "git ")
+	if len(got) != 2 {
+		t.Fatalf("expected 2 candidates, got %d", len(got))
+	}
+	for _, c := range got {
+		if c.display != c.value {
+			t.Errorf("display %q should match value %q", c.display, c.value)
+		}
+		if c.terminator != " " {
+			t.Errorf("terminator for %q = %q, want a space", c.value, c.terminator)
+		}
+	}
+}
+
+func TestCandidatesFromScript_ArgumentsAndEnvironment(t *testing.T) {
+	// Print argv and the completion variables one per line so each becomes a candidate.
+	script := writeCompleterScript(t, `printf '%s\n' "$1" "$2" "$3" "$COMP_POINT" "$COMP_LINE"`)
+	completer := newShellCompleter(nil, &bytes.Buffer{})
+
+	got := candidateValues(completer.candidatesFromScript(script, "git", "git commit --am"))
+	// argv: <script> git --am commit; COMP_POINT is the byte length of the line.
+	want := []string{"git", "--am", "commit", "15", "git commit --am"}
+	if !reflect.DeepEqual(got, want) {
+		t.Fatalf("candidatesFromScript values = %#v, want %#v", got, want)
+	}
+}
+
+func TestPreviousArg(t *testing.T) {
+	tests := []struct {
+		name  string
+		typed string
+		want  string
+	}{
+		{name: "empty input", typed: "", want: ""},
+		{name: "single word", typed: "git", want: ""},
+		{name: "partial second word", typed: "git ch", want: "git"},
+		{name: "empty current word after command", typed: "git commit ", want: "commit"},
+		{name: "multiple spaces before current word", typed: "cat  x", want: "cat"},
+		{name: "escaped space stays in previous word", typed: `cat my\ fi`, want: "cat"},
+		{name: "escaped space in previous word", typed: `open my\ file x`, want: `my\ file`},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := previousArg(tt.typed); got != tt.want {
+				t.Fatalf("previousArg(%q) = %q, want %q", tt.typed, got, tt.want)
+			}
+		})
+	}
+}
+
+func TestCompleterCompletionScript_Do(t *testing.T) {
+	tests := []struct {
+		name       string
+		body       string
+		line       string
+		wantSuffix string
+		wantLength int
+		wantBell   bool
+	}{
+		{
+			name:       "unique match inserts remainder",
+			body:       `printf '%s\n' '--amend'`,
+			line:       "git --am",
+			wantSuffix: "end ",
+			wantLength: 4,
+		},
+		{
+			name:       "shared prefix across multiline matches extends line",
+			body:       `printf '%s\n' '--all' '--allow-empty'`,
+			line:       "git --al",
+			wantSuffix: "l",
+			wantLength: 4,
+		},
+		{
+			name:     "no output rings bell",
+			body:     `true`,
+			line:     "git --x",
+			wantBell: true,
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			script := writeCompleterScript(t, tt.body)
+			var output bytes.Buffer
+			completer := newShellCompleter(map[string]executable{
+				"git": {path: "/usr/bin/git", completerScript: script},
+			}, &output)
+
+			candidates, length := completer.Do([]rune(tt.line), len([]rune(tt.line)))
+
+			if tt.wantBell {
+				if candidates != nil || length != 0 {
+					t.Fatalf("expected nil, 0 for failed completion, got %v, %d", candidates, length)
+				}
+				if got := output.String(); got != "\x07" {
+					t.Fatalf("expected bell output, got %q", got)
+				}
+				return
+			}
+
+			if len(candidates) != 1 {
+				t.Fatalf("expected one suffix, got %v", candidates)
+			}
+			if got := string(candidates[0]); got != tt.wantSuffix {
+				t.Fatalf("suffix = %q, want %q", got, tt.wantSuffix)
+			}
+			if length != tt.wantLength {
+				t.Fatalf("length = %d, want %d", length, tt.wantLength)
+			}
+		})
+	}
+}
+
 func restoreWorkingDirectory(t *testing.T, dir string) {
 	t.Helper()
 
