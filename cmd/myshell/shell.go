@@ -142,7 +142,7 @@ func (s *Shell) Run() error {
 			continue
 		}
 
-		c := NewCmdInput(line)
+		c := s.parseCommand(line)
 		if c.command == "" {
 			continue
 		}
@@ -166,29 +166,35 @@ func (s *Shell) executeCommand(c CmdInput) (err error) {
 
 	stdoutWriter := s.stdout
 	stderrWriter := s.stderr
-	var redirectFile *os.File
+	var redirectFiles []*os.File
+	defer func() {
+		for _, f := range redirectFiles {
+			_ = f.Close()
+		}
+	}()
 
-	if c.redirectedStdout || c.redirectedStderr {
+	// Open every redirect target in source order so each named file is created or truncated, as
+	// in bash. When the same stream is redirected more than once, the last redirect wins.
+	for _, r := range c.redirects {
 		flags := os.O_CREATE | os.O_WRONLY
-		if c.redirectAppend {
+		if r.append {
 			flags |= os.O_APPEND
 		} else {
 			flags |= os.O_TRUNC
 		}
 		// Open the file with O_CREATE|O_WRONLY and either O_APPEND or O_TRUNC to ensure
 		// correct output redirection semantics while maintaining standard permissions.
-		redirectFile, err = os.OpenFile(c.redirectedFileName, flags, 0644)
-		if err != nil {
-			_, _ = fmt.Fprintf(s.stderr, "Error creating file %s: %s\n", c.redirectedFileName, err.Error())
-			return err
+		redirectFile, openErr := os.OpenFile(r.file, flags, 0644)
+		if openErr != nil {
+			_, _ = fmt.Fprintf(s.stderr, "Error creating file %s: %s\n", r.file, openErr.Error())
+			return openErr
 		}
-		defer func() { _ = redirectFile.Close() }()
+		redirectFiles = append(redirectFiles, redirectFile)
 
-		if c.redirectedStdout {
-			stdoutWriter = redirectFile
-		}
-		if c.redirectedStderr {
+		if r.stderr {
 			stderrWriter = redirectFile
+		} else {
+			stdoutWriter = redirectFile
 		}
 	}
 

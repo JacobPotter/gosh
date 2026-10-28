@@ -162,6 +162,103 @@ func TestIntegration_Redirection(t *testing.T) {
 	}
 }
 
+// TestIntegration_MultipleRedirects checks, through the real binary, that several redirect
+// operators on one command each keep their own file and that quoting disables the fd prefix.
+func TestIntegration_MultipleRedirects(t *testing.T) {
+	binDir := t.TempDir()
+	tool := filepath.Join(binDir, "dualout")
+	if err := os.WriteFile(tool, []byte("#!/bin/sh\necho tool-out\necho tool-err >&2\n"), 0755); err != nil {
+		t.Fatalf("write tool: %v", err)
+	}
+	pathEnv := "PATH=" + binDir + string(os.PathListSeparator) + os.Getenv("PATH")
+
+	tests := []struct {
+		name      string
+		input     string
+		wantFiles map[string]string
+		wantOut   string // substring that must appear on the shell's stdout; empty skips the check
+		noOut     string // substring that must not appear on the shell's stdout
+		noErr     string // substring that must not appear on the shell's stderr
+	}{
+		{
+			name:      "external command stdout and stderr go to separate files",
+			input:     "dualout > a.txt 2> b.txt\n",
+			wantFiles: map[string]string{"a.txt": "tool-out\n", "b.txt": "tool-err\n"},
+			noOut:     "tool-",
+			noErr:     "tool-",
+		},
+		{
+			name:      "stderr operator first still routes each stream correctly",
+			input:     "dualout 2> b.txt > a.txt\n",
+			wantFiles: map[string]string{"a.txt": "tool-out\n", "b.txt": "tool-err\n"},
+			noOut:     "tool-",
+			noErr:     "tool-",
+		},
+		{
+			name:      "builtin with an unused stderr redirect still creates the empty file",
+			input:     "echo hi > a.txt 2> b.txt\n",
+			wantFiles: map[string]string{"a.txt": "hi\n", "b.txt": ""},
+		},
+		{
+			name:      "repeated stdout redirects truncate the earlier file and write the last",
+			input:     "echo hi > first.txt > last.txt\n",
+			wantFiles: map[string]string{"first.txt": "", "last.txt": "hi\n"},
+		},
+		{
+			name:      "quoted 2 is an argument and stdout is redirected",
+			input:     "echo \"2\">out.txt\n",
+			wantFiles: map[string]string{"out.txt": "2\n"},
+		},
+		{
+			name:      "escaped 2 is an argument and stdout is redirected",
+			input:     "echo \\2>out.txt\n",
+			wantFiles: map[string]string{"out.txt": "2\n"},
+		},
+		{
+			name:      "bare 2 before > still redirects stderr",
+			input:     "dualout 2>err.txt\n",
+			wantFiles: map[string]string{"err.txt": "tool-err\n"},
+			wantOut:   "tool-out\n",
+			noErr:     "tool-err",
+		},
+		{
+			name:      "words after the redirect target are arguments",
+			input:     "echo hi > out put.txt\n",
+			wantFiles: map[string]string{"out": "hi put.txt\n"},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			workDir := t.TempDir()
+			res := runShellIn(t, workDir, tt.input, pathEnv)
+			if res.exitCode != 0 {
+				t.Errorf("exit code = %d, want 0 (stderr %q)", res.exitCode, res.stderr)
+			}
+
+			for name, want := range tt.wantFiles {
+				data, err := os.ReadFile(filepath.Join(workDir, name))
+				if err != nil {
+					t.Errorf("read %s: %v", name, err)
+					continue
+				}
+				if string(data) != want {
+					t.Errorf("%s = %q, want %q", name, string(data), want)
+				}
+			}
+			if tt.wantOut != "" && !strings.Contains(res.stdout, tt.wantOut) {
+				t.Errorf("stdout = %q, want it to contain %q", res.stdout, tt.wantOut)
+			}
+			if tt.noOut != "" && strings.Contains(res.stdout, tt.noOut) {
+				t.Errorf("stdout = %q, want no %q", res.stdout, tt.noOut)
+			}
+			if tt.noErr != "" && strings.Contains(res.stderr, tt.noErr) {
+				t.Errorf("stderr = %q, want no %q", res.stderr, tt.noErr)
+			}
+		})
+	}
+}
+
 func TestIntegration_Declare(t *testing.T) {
 	res := runShell(t, "declare greeting=hi\ndeclare -p greeting\ndeclare -p missing\n")
 
@@ -170,6 +267,36 @@ func TestIntegration_Declare(t *testing.T) {
 	}
 	if !strings.Contains(res.stderr, "declare: missing: not found") {
 		t.Errorf("stderr = %q, want a not-found message for the undeclared variable", res.stderr)
+	}
+}
+
+// TestIntegration_VariableExpansion checks, through the real binary, that variables set with
+// declare expand in later commands and follow the quoting rules. Each echo carries a distinct
+// prefix so its output cannot be confused with the echoed input line.
+func TestIntegration_VariableExpansion(t *testing.T) {
+	input := "declare foo=bar\n" +
+		"echo bare:$foo\n" +
+		"echo single:'$foo'\n" +
+		"echo escaped:\\$foo\n" +
+		"echo double:\"x $foo\"\n" +
+		"echo braced:${foo}baz\n" +
+		"echo unset:$unset end\n"
+	res := runShell(t, input)
+
+	if res.exitCode != 0 {
+		t.Fatalf("exit code = %d, want 0 (stderr %q)", res.exitCode, res.stderr)
+	}
+	for _, want := range []string{
+		"bare:bar\n",
+		"single:$foo\n",
+		"escaped:$foo\n",
+		"double:x bar\n",
+		"braced:barbaz\n",
+		"unset: end\n",
+	} {
+		if !strings.Contains(res.stdout, want) {
+			t.Errorf("stdout = %q, want it to contain %q", res.stdout, want)
+		}
 	}
 }
 

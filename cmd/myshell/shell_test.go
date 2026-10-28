@@ -1057,10 +1057,9 @@ func TestExecuteCommand(t *testing.T) {
 		outFile := filepath.Join(tempDir, "echo_out.txt")
 		var stdout, stderr bytes.Buffer
 		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
-			command:            "echo",
-			args:               []string{"hello", "redirect"},
-			redirectedStdout:   true,
-			redirectedFileName: outFile,
+			command:   "echo",
+			args:      []string{"hello", "redirect"},
+			redirects: []redirect{{file: outFile}},
 		})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -1079,10 +1078,9 @@ func TestExecuteCommand(t *testing.T) {
 		outFile := filepath.Join(tempDir, "script_out.txt")
 		var stdout, stderr bytes.Buffer
 		err := testShell(map[string]executable{dummyScript: {builtin: false, path: tempDir}}, &stdout, &stderr).executeCommand(CmdInput{
-			command:            dummyScript,
-			args:               []string{},
-			redirectedStdout:   true,
-			redirectedFileName: outFile,
+			command:   dummyScript,
+			args:      []string{},
+			redirects: []redirect{{file: outFile}},
 		})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -1101,10 +1099,9 @@ func TestExecuteCommand(t *testing.T) {
 		invalidFile := filepath.Join(tempDir, "no_such_dir", "out.txt")
 		var stdout, stderr bytes.Buffer
 		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
-			command:            "echo",
-			args:               []string{"fail"},
-			redirectedStdout:   true,
-			redirectedFileName: invalidFile,
+			command:   "echo",
+			args:      []string{"fail"},
+			redirects: []redirect{{file: invalidFile}},
 		})
 		if err == nil {
 			t.Fatalf("expected error creating file in nonexistent directory, got nil")
@@ -1122,10 +1119,9 @@ func TestExecuteCommand(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
-			command:            "echo",
-			args:               []string{"new", "content"},
-			redirectedStdout:   true,
-			redirectedFileName: existingFile,
+			command:   "echo",
+			args:      []string{"new", "content"},
+			redirects: []redirect{{file: existingFile}},
 		})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -1148,10 +1144,9 @@ func TestExecuteCommand(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 		err := testShell(map[string]executable{dummyScript: {builtin: false, path: tempDir}}, &stdout, &stderr).executeCommand(CmdInput{
-			command:            dummyScript,
-			args:               []string{},
-			redirectedStdout:   true,
-			redirectedFileName: existingFile,
+			command:   dummyScript,
+			args:      []string{},
+			redirects: []redirect{{file: existingFile}},
 		})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -1174,10 +1169,9 @@ func TestExecuteCommand(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
-			command:            "cd",
-			args:               []string{"/nonexistent/directory/path/12345"},
-			redirectedStderr:   true,
-			redirectedFileName: existingFile,
+			command:   "cd",
+			args:      []string{"/nonexistent/directory/path/12345"},
+			redirects: []redirect{{stderr: true, file: existingFile}},
 		})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -1192,6 +1186,181 @@ func TestExecuteCommand(t *testing.T) {
 		}
 		if strings.Contains(string(data), "prior error log content") {
 			t.Errorf("expected prior content to be truncated, but it was found in %q", string(data))
+		}
+	})
+}
+
+func TestExecuteCommand_MultipleRedirects(t *testing.T) {
+	tempDir := t.TempDir()
+	execs := map[string]executable{
+		"echo": {builtin: true},
+		"cd":   {builtin: true},
+	}
+
+	// The script writes one line to stdout and one to stderr.
+	dualScript := filepath.Join(tempDir, "dual_script.sh")
+	if err := os.WriteFile(dualScript, []byte("#!/bin/sh\necho script-out\necho script-err >&2\n"), 0755); err != nil {
+		t.Fatalf("failed to create dual script: %v", err)
+	}
+
+	readFile := func(t *testing.T, path string) string {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatalf("failed to read %s: %v", path, err)
+		}
+		return string(data)
+	}
+
+	t.Run("External command sends stdout and stderr to separate files", func(t *testing.T) {
+		outFile := filepath.Join(tempDir, "dual_out.txt")
+		errFile := filepath.Join(tempDir, "dual_err.txt")
+		var stdout, stderr bytes.Buffer
+		err := testShell(map[string]executable{dualScript: {builtin: false, path: tempDir}}, &stdout, &stderr).executeCommand(CmdInput{
+			command:   dualScript,
+			redirects: []redirect{{file: outFile}, {stderr: true, file: errFile}},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		if got, want := readFile(t, outFile), "script-out\n"; got != want {
+			t.Errorf("stdout file = %q, want %q", got, want)
+		}
+		if got, want := readFile(t, errFile), "script-err\n"; got != want {
+			t.Errorf("stderr file = %q, want %q", got, want)
+		}
+		if stdout.Len() != 0 || stderr.Len() != 0 {
+			t.Errorf("expected nothing on the shell streams, got stdout=%q stderr=%q", stdout.String(), stderr.String())
+		}
+	})
+
+	t.Run("Redirect order does not change which stream goes where", func(t *testing.T) {
+		outFile := filepath.Join(tempDir, "order_out.txt")
+		errFile := filepath.Join(tempDir, "order_err.txt")
+		var stdout, stderr bytes.Buffer
+		err := testShell(map[string]executable{dualScript: {builtin: false, path: tempDir}}, &stdout, &stderr).executeCommand(CmdInput{
+			command:   dualScript,
+			redirects: []redirect{{stderr: true, file: errFile}, {file: outFile}},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		if got, want := readFile(t, outFile), "script-out\n"; got != want {
+			t.Errorf("stdout file = %q, want %q", got, want)
+		}
+		if got, want := readFile(t, errFile), "script-err\n"; got != want {
+			t.Errorf("stderr file = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("Builtin error goes to the stderr file and leaves the stdout file empty", func(t *testing.T) {
+		outFile := filepath.Join(tempDir, "builtin_out.txt")
+		errFile := filepath.Join(tempDir, "builtin_err.txt")
+		var stdout, stderr bytes.Buffer
+		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
+			command:   "cd",
+			args:      []string{"/nonexistent/directory/path/12345"},
+			redirects: []redirect{{file: outFile}, {stderr: true, file: errFile}},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		if got := readFile(t, outFile); got != "" {
+			t.Errorf("stdout file = %q, want it empty", got)
+		}
+		if got := readFile(t, errFile); !strings.Contains(got, "cd: /nonexistent/directory/path/12345: No such file or directory") {
+			t.Errorf("stderr file = %q, want the cd error", got)
+		}
+	})
+
+	t.Run("Stdout and stderr redirects can append and truncate independently", func(t *testing.T) {
+		outFile := filepath.Join(tempDir, "mixed_out.txt")
+		errFile := filepath.Join(tempDir, "mixed_err.txt")
+		if err := os.WriteFile(outFile, []byte("keep\n"), 0644); err != nil {
+			t.Fatalf("failed to create stdout file: %v", err)
+		}
+		if err := os.WriteFile(errFile, []byte("discard this older content\n"), 0644); err != nil {
+			t.Fatalf("failed to create stderr file: %v", err)
+		}
+		var stdout, stderr bytes.Buffer
+		err := testShell(map[string]executable{dualScript: {builtin: false, path: tempDir}}, &stdout, &stderr).executeCommand(CmdInput{
+			command:   dualScript,
+			redirects: []redirect{{append: true, file: outFile}, {stderr: true, file: errFile}},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		if got, want := readFile(t, outFile), "keep\nscript-out\n"; got != want {
+			t.Errorf("stdout file = %q, want %q", got, want)
+		}
+		if got, want := readFile(t, errFile), "script-err\n"; got != want {
+			t.Errorf("stderr file = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("Repeated redirects of one stream truncate the earlier file and write to the last", func(t *testing.T) {
+		firstFile := filepath.Join(tempDir, "repeat_first.txt")
+		lastFile := filepath.Join(tempDir, "repeat_last.txt")
+		if err := os.WriteFile(firstFile, []byte("old content that must be truncated\n"), 0644); err != nil {
+			t.Fatalf("failed to create first file: %v", err)
+		}
+		var stdout, stderr bytes.Buffer
+		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
+			command:   "echo",
+			args:      []string{"hi"},
+			redirects: []redirect{{file: firstFile}, {file: lastFile}},
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+
+		if got := readFile(t, firstFile); got != "" {
+			t.Errorf("earlier file = %q, want it truncated to empty", got)
+		}
+		if got, want := readFile(t, lastFile), "hi\n"; got != want {
+			t.Errorf("last file = %q, want %q", got, want)
+		}
+		if stdout.Len() != 0 {
+			t.Errorf("expected nothing on the shell stdout, got %q", stdout.String())
+		}
+	})
+
+	t.Run("Failing target after a valid one reports an error and still creates the earlier file", func(t *testing.T) {
+		goodFile := filepath.Join(tempDir, "partial_good.txt")
+		badFile := filepath.Join(tempDir, "no_such_dir", "bad.txt")
+		var stdout, stderr bytes.Buffer
+		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
+			command:   "echo",
+			args:      []string{"hi"},
+			redirects: []redirect{{file: goodFile}, {stderr: true, file: badFile}},
+		})
+		if err == nil {
+			t.Fatal("expected an error for the unusable redirect target, got nil")
+		}
+		if !strings.Contains(stderr.String(), "Error creating file "+badFile) {
+			t.Errorf("stderr = %q, want an error naming %s", stderr.String(), badFile)
+		}
+		if _, statErr := os.Stat(goodFile); statErr != nil {
+			t.Errorf("expected %s to have been created: %v", goodFile, statErr)
+		}
+	})
+
+	t.Run("Redirect with no file name is an error", func(t *testing.T) {
+		var stdout, stderr bytes.Buffer
+		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
+			command:   "echo",
+			args:      []string{"hi"},
+			redirects: []redirect{{}},
+		})
+		if err == nil {
+			t.Fatal("expected an error for a redirect without a file name, got nil")
+		}
+		if !strings.Contains(stderr.String(), "Error creating file") {
+			t.Errorf("stderr = %q, want an error creating the file", stderr.String())
 		}
 	})
 }
@@ -1216,11 +1385,9 @@ func TestExecuteCommand_AppendRedirection(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
-			command:            "echo",
-			args:               []string{"second", "line"},
-			redirectedStdout:   true,
-			redirectAppend:     true,
-			redirectedFileName: outFile,
+			command:   "echo",
+			args:      []string{"second", "line"},
+			redirects: []redirect{{append: true, file: outFile}},
 		})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -1242,11 +1409,9 @@ func TestExecuteCommand_AppendRedirection(t *testing.T) {
 
 		for _, word := range []string{"first", "second", "third"} {
 			err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
-				command:            "echo",
-				args:               []string{word},
-				redirectedStdout:   true,
-				redirectAppend:     true,
-				redirectedFileName: outFile,
+				command:   "echo",
+				args:      []string{word},
+				redirects: []redirect{{append: true, file: outFile}},
 			})
 			if err != nil {
 				t.Fatalf("unexpected error appending %q: %v", word, err)
@@ -1271,11 +1436,9 @@ func TestExecuteCommand_AppendRedirection(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 		err := testShell(map[string]executable{dummyScript: {builtin: false, path: tempDir}}, &stdout, &stderr).executeCommand(CmdInput{
-			command:            dummyScript,
-			args:               []string{},
-			redirectedStdout:   true,
-			redirectAppend:     true,
-			redirectedFileName: outFile,
+			command:   dummyScript,
+			args:      []string{},
+			redirects: []redirect{{append: true, file: outFile}},
 		})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -1299,11 +1462,9 @@ func TestExecuteCommand_AppendRedirection(t *testing.T) {
 
 		var stdout, stderr bytes.Buffer
 		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
-			command:            "cd",
-			args:               []string{"/nonexistent/directory/path/99999"},
-			redirectedStderr:   true,
-			redirectAppend:     true,
-			redirectedFileName: outFile,
+			command:   "cd",
+			args:      []string{"/nonexistent/directory/path/99999"},
+			redirects: []redirect{{stderr: true, append: true, file: outFile}},
 		})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
@@ -1327,11 +1488,9 @@ func TestExecuteCommand_AppendRedirection(t *testing.T) {
 		var stdout, stderr bytes.Buffer
 
 		err := testShell(execs, &stdout, &stderr).executeCommand(CmdInput{
-			command:            "echo",
-			args:               []string{"created", "and", "appended"},
-			redirectedStdout:   true,
-			redirectAppend:     true,
-			redirectedFileName: outFile,
+			command:   "echo",
+			args:      []string{"created", "and", "appended"},
+			redirects: []redirect{{append: true, file: outFile}},
 		})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
