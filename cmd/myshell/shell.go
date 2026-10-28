@@ -41,6 +41,7 @@ type Shell struct {
 	stderr      io.Writer
 	jobCount    int
 	jobs        []job
+	vars        map[string]string
 }
 
 // NewShell constructs a new Shell instance with the provided standard streams and initializes executable discovery.
@@ -194,10 +195,17 @@ func (s *Shell) executeCommand(c CmdInput) (err error) {
 	if e.builtin {
 		out, builtinErr := s.handleBuiltins(builtin(c.command), c.args, stdoutWriter, stderrWriter)
 		if out != "" {
-			_, _ = fmt.Fprint(stdoutWriter, out)
+			_, err = fmt.Fprint(stdoutWriter, out)
+
+			if err != nil {
+				return err
+			}
 		}
 		if builtinErr != nil {
-			_, _ = fmt.Fprintln(stderrWriter, builtinErr.Error())
+			_, err = fmt.Fprintln(stderrWriter, builtinErr.Error())
+			if err != nil {
+				return err
+			}
 		}
 	} else {
 		cmdExec := exec.Command(c.command, c.args...)

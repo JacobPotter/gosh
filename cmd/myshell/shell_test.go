@@ -2,12 +2,14 @@ package main
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 )
@@ -17,6 +19,27 @@ func waitForFile(path string, timeout time.Duration) bool {
 	for time.Now().Before(deadline) {
 		if _, err := os.Stat(path); err == nil {
 			return true
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	return false
+}
+
+// waitForBackgroundExit waits until the background job announced in the "[n] <pid>" launch line
+// has exited. The script creating its output file does not mean the process has exited yet, so
+// tests must wait on the process itself before the shell is asked to reap it.
+func waitForBackgroundExit(out *synchronizedBuffer, timeout time.Duration) bool {
+	deadline := time.Now().Add(timeout)
+	for time.Now().Before(deadline) {
+		for _, line := range strings.Split(out.String(), "\n") {
+			var jobNum, pid int
+			if n, _ := fmt.Sscanf(line, "[%d] %d", &jobNum, &pid); n != 2 {
+				continue
+			}
+			if err := syscall.Kill(pid, 0); errors.Is(err, syscall.ESRCH) {
+				return true
+			}
+			break
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -155,6 +178,9 @@ func TestShellRun(t *testing.T) {
 
 		if !waitForFile(flagFile, 3*time.Second) {
 			t.Fatalf("background command did not finish in time")
+		}
+		if !waitForBackgroundExit(&stdout, 3*time.Second) {
+			t.Fatalf("background process did not exit in time")
 		}
 
 		// Run jobs builtin before prompt reaping gets called.

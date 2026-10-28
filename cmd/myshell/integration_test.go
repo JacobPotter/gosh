@@ -162,6 +162,17 @@ func TestIntegration_Redirection(t *testing.T) {
 	}
 }
 
+func TestIntegration_Declare(t *testing.T) {
+	res := runShell(t, "declare greeting=hi\ndeclare -p greeting\ndeclare -p missing\n")
+
+	if !strings.Contains(res.stdout, "declare -- greeting=\"hi\"\n") {
+		t.Errorf("stdout = %q, want it to contain the declared variable", res.stdout)
+	}
+	if !strings.Contains(res.stderr, "declare: missing: not found") {
+		t.Errorf("stderr = %q, want a not-found message for the undeclared variable", res.stderr)
+	}
+}
+
 func TestIntegration_CdAndPwd(t *testing.T) {
 	workDir := t.TempDir()
 	sub := filepath.Join(workDir, "sub")

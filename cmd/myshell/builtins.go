@@ -192,17 +192,50 @@ func (s *Shell) executeComplete(args []string, stdoutWriter io.Writer, stderrWri
 }
 
 func (s *Shell) executeDeclare(args []string) (string, error) {
+	if len(args) == 0 {
+		return "", errors.New("declare: option requires an argument")
+	}
 
 	switch args[0] {
 	case "-p":
-		if len(args) == 1 {
+		if len(args) != 2 {
+			return "", errors.New("declare: option -p requires an argument")
+		}
+		return s.getVarDeclaration(args[1])
+	default:
+		if len(args) != 1 {
 			return "", errors.New("declare: option requires an argument")
 		}
-		return "", fmt.Errorf("declare: %s: not found", args[1])
+		return "", s.declareVars(args[0])
+	}
+}
 
+func (s *Shell) declareVars(varDeclaration string) error {
+	parts := strings.Split(varDeclaration, "=")
+	if len(parts) != 2 || parts[0] == "" || parts[1] == "" {
+		return errors.New("declare: invalid variable declaration format")
 	}
 
-	return "", nil
+	name := parts[0]
+	value := parts[1]
+
+	// Store the variable
+	if s.vars == nil {
+		s.vars = make(map[string]string)
+	}
+	s.vars[name] = value
+
+	return nil
+}
+
+func (s *Shell) getVarDeclaration(varName string) (string, error) {
+
+	if v, ok := s.vars[varName]; ok {
+		return fmt.Sprintf("declare -- %s=\"%s\"\n", varName, v), nil
+	}
+
+	return "", fmt.Errorf("declare: %s: not found", varName)
+
 }
 
 func (s *Shell) printCompletionSpecs(commands []string, stdoutWriter io.Writer, stderrWriter io.Writer) {

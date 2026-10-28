@@ -794,6 +794,120 @@ func TestExecuteComplete_UnregisterRoundTrip(t *testing.T) {
 	}
 }
 
+func TestExecuteDeclare(t *testing.T) {
+	tests := []struct {
+		name     string
+		setup    map[string]string
+		args     []string
+		wantOut  string
+		wantErr  string
+		wantVars map[string]string
+	}{
+		{
+			name:     "assigns a new variable",
+			args:     []string{"x=1"},
+			wantVars: map[string]string{"x": "1"},
+		},
+		{
+			name:     "overwrites an existing variable",
+			setup:    map[string]string{"x": "1"},
+			args:     []string{"x=2"},
+			wantVars: map[string]string{"x": "2"},
+		},
+		{
+			name:     "-p prints an assigned variable",
+			setup:    map[string]string{"x": "1"},
+			args:     []string{"-p", "x"},
+			wantOut:  "declare -- x=\"1\"\n",
+			wantVars: map[string]string{"x": "1"},
+		},
+		{
+			name:     "-p on unknown variable",
+			args:     []string{"-p", "missing"},
+			wantErr:  "declare: missing: not found",
+			wantVars: map[string]string{},
+		},
+		{
+			name:     "bare -p",
+			setup:    map[string]string{"x": "1"},
+			args:     []string{"-p"},
+			wantErr:  "declare: option -p requires an argument",
+			wantVars: map[string]string{"x": "1"},
+		},
+		{
+			name:     "-p with extra arguments",
+			setup:    map[string]string{"x": "1", "y": "2"},
+			args:     []string{"-p", "x", "y"},
+			wantErr:  "declare: option -p requires an argument",
+			wantVars: map[string]string{"x": "1", "y": "2"},
+		},
+		{
+			name:     "bare declare",
+			args:     []string{},
+			wantErr:  "declare: option requires an argument",
+			wantVars: map[string]string{},
+		},
+		{
+			name:     "multiple assignments in one call",
+			setup:    map[string]string{"a": "0"},
+			args:     []string{"a=1", "b=2"},
+			wantErr:  "declare: option requires an argument",
+			wantVars: map[string]string{"a": "0"},
+		},
+		{
+			name:     "empty value is rejected",
+			setup:    map[string]string{"x": "1"},
+			args:     []string{"x="},
+			wantErr:  "declare: invalid variable declaration format",
+			wantVars: map[string]string{"x": "1"},
+		},
+		{
+			name:     "empty name is rejected",
+			args:     []string{"=1"},
+			wantErr:  "declare: invalid variable declaration format",
+			wantVars: map[string]string{},
+		},
+		{
+			name:     "missing equals sign is rejected",
+			args:     []string{"x"},
+			wantErr:  "declare: invalid variable declaration format",
+			wantVars: map[string]string{},
+		},
+		{
+			name:     "unknown flag is treated as a declaration and rejected",
+			args:     []string{"-x"},
+			wantErr:  "declare: invalid variable declaration format",
+			wantVars: map[string]string{},
+		},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			s := &Shell{vars: tt.setup}
+			out, err := s.handleBuiltins(Declare, tt.args, nil, nil)
+
+			gotErr := ""
+			if err != nil {
+				gotErr = err.Error()
+			}
+			if gotErr != tt.wantErr {
+				t.Errorf("error = %q, want %q", gotErr, tt.wantErr)
+			}
+			if out != tt.wantOut {
+				t.Errorf("output = %q, want %q", out, tt.wantOut)
+			}
+			if len(s.vars) != len(tt.wantVars) {
+				t.Errorf("vars = %v, want %v", s.vars, tt.wantVars)
+			}
+			for name, want := range tt.wantVars {
+				if got := s.vars[name]; got != want {
+					t.Errorf("vars[%q] = %q, want %q", name, got, want)
+				}
+			}
+		})
+	}
+}
+
 func TestExecuteComplete_NilWriters(t *testing.T) {
 	s := &Shell{executables: map[string]executable{"cat": {path: "/bin"}}}
 	if _, err := s.executeComplete([]string{"-p", "cat"}, nil, nil); err != nil {
