@@ -259,17 +259,25 @@ func (s *Shell) executeHistory(args []string) (string, error) {
 		}
 	}
 
-	if len(args) > 1 && args[0] == "-r" {
-		argFilePath := args[1]
-		externalFileEntries, err2 := getEntriesFromFile(argFilePath)
-		if err2 != nil {
-			return "", err2
+	if len(args) > 1 {
+		switch args[0] {
+		case "-r":
+			argFilePath := args[1]
+			externalFileEntries, err2 := getEntriesFromFile(argFilePath)
+			if err2 != nil {
+				return "", err2
+			}
+			for _, entry := range externalFileEntries {
+				s.rl.SaveHistory(entry)
+				s.history = append(s.history, entry)
+			}
+			return "", nil
+		case "-w":
+			argFilePath := args[1]
+			writeEntriesToFile(argFilePath, s.history)
+			return "", nil
 		}
-		for _, entry := range externalFileEntries {
-			s.rl.SaveHistory(entry)
-			s.history = append(s.history, entry)
-		}
-		return "", nil
+
 	}
 
 	var sb strings.Builder
@@ -301,6 +309,19 @@ func getEntriesFromFile(path string) ([]string, error) {
 		entries = append(entries, scanner.Text())
 	}
 	return entries, nil
+}
+
+func writeEntriesToFile(path string, entries []string) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+	if err != nil {
+		return err
+	}
+	defer file.Close()
+	for _, entry := range entries {
+		fmt.Fprintln(file, entry)
+	}
+	return nil
+
 }
 
 // declareVars parses a `name=value` declaration and stores it in s.vars.
