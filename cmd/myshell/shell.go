@@ -22,8 +22,9 @@ type Shell struct {
 	vars        map[string]string     // variables set with declare; nil until first assignment
 	// inSubshell marks a clone made by subshell() for a builtin pipeline stage. In a subshell,
 	// builtins must not affect the parent process (see executeExit and executeCd).
-	inSubshell bool
-	history    []string
+	inSubshell      bool
+	history         []string
+	historyWritePos int
 }
 
 // NewShell constructs a new Shell instance with the provided standard streams and initializes executable discovery.

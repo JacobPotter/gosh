@@ -274,7 +274,16 @@ func (s *Shell) executeHistory(args []string) (string, error) {
 			return "", nil
 		case "-w":
 			argFilePath := args[1]
-			writeEntriesToFile(argFilePath, s.history)
+			writeEntriesToFile(argFilePath, s.history, false)
+			return "", nil
+		case "-a":
+			argFilePath := args[1]
+			// Only append new entries since the last write
+			entriesToAppend := s.history[s.historyWritePos:]
+			if len(entriesToAppend) > 0 {
+				writeEntriesToFile(argFilePath, entriesToAppend, true)
+				s.historyWritePos = len(s.history)
+			}
 			return "", nil
 		}
 
@@ -311,8 +320,17 @@ func getEntriesFromFile(path string) ([]string, error) {
 	return entries, nil
 }
 
-func writeEntriesToFile(path string, entries []string) error {
-	file, err := os.OpenFile(path, os.O_CREATE|os.O_WRONLY|os.O_APPEND, 0644)
+func writeEntriesToFile(path string, entries []string, append bool) error {
+
+	var writeMode int
+
+	if append {
+		writeMode = os.O_APPEND | os.O_CREATE | os.O_WRONLY
+	} else {
+		writeMode = os.O_TRUNC | os.O_CREATE | os.O_WRONLY
+	}
+
+	file, err := os.OpenFile(path, writeMode, 0644)
 	if err != nil {
 		return err
 	}
