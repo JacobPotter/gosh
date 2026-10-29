@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"errors"
 	"fmt"
 	"io"
@@ -64,6 +65,8 @@ func (s *Shell) handleBuiltins(cmd builtin, args []string, stdoutWriter io.Write
 		return s.executeComplete(args, stdoutWriter, stderrWriter)
 	case Declare:
 		return s.executeDeclare(args)
+	case History:
+		return s.executeHistory()
 	default:
 		return "", nil
 	}
@@ -241,6 +244,31 @@ func (s *Shell) executeDeclare(args []string) (string, error) {
 		}
 		return "", s.declareVars(args[0])
 	}
+}
+
+func (s *Shell) executeHistory() (string, error) {
+	historyFile := s.rl.Config.HistoryFile
+	if historyFile == "" {
+		return "", errors.New("history: history file not specified")
+	}
+	file, err := os.Open(historyFile)
+	if err != nil {
+		return "", err
+	}
+	defer file.Close()
+
+	var entries []string
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		entries = append(entries, scanner.Text())
+	}
+	var sb strings.Builder
+	for i, entry := range entries {
+		sb.WriteString(fmt.Sprintf("\t%d %s\n", i+1, entry))
+	}
+
+	return sb.String(), nil
+
 }
 
 // declareVars parses a `name=value` declaration and stores it in s.vars.
