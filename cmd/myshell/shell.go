@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/chzyer/readline"
@@ -53,20 +52,20 @@ func NewShell(stdin io.Reader, stdout, stderr io.Writer) *Shell {
 	}
 	executables := findExecutables(paths)
 
-	var historyFile string
-	if homeDir, err := os.UserHomeDir(); err == nil && homeDir != "" {
-		historyFile = filepath.Join(homeDir, ".myshell_history")
-	}
+	//var historyFile string
+	//if homeDir, err := os.UserHomeDir(); err == nil && homeDir != "" {
+	//	historyFile = filepath.Join(homeDir, ".myshell_history")
+	//}
 
 	completer := newShellCompleter(executables, stderr)
 
 	cfg := &readline.Config{
 		Prompt:       "$ ",
 		AutoComplete: completer,
-		HistoryFile:  historyFile,
-		Stdin:        stdinCloser,
-		Stdout:       stdout,
-		Stderr:       stderr,
+		//HistoryFile:  historyFile,
+		Stdin:  stdinCloser,
+		Stdout: stdout,
+		Stderr: stderr,
 		FuncGetWidth: func() int {
 			w := readline.GetScreenWidth()
 			if w <= 0 {
@@ -83,12 +82,19 @@ func NewShell(stdin io.Reader, stdout, stderr io.Writer) *Shell {
 		rl = nil
 	}
 
+	//history, err := getEntriesFromFile(historyFile)
+	if err != nil {
+		initErr = err
+		rl = nil
+	}
+
 	return &Shell{
 		rl:          rl,
 		initErr:     initErr,
 		executables: executables,
 		stdout:      stdout,
 		stderr:      stderr,
+		//history:     history,
 	}
 }
 

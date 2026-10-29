@@ -258,37 +258,49 @@ func (s *Shell) executeHistory(args []string) (string, error) {
 			return "", fmt.Errorf("history: %s: numeric argument required", args[0])
 		}
 	}
-	historyFile := s.rl.Config.HistoryFile
-	var entries []string
 
-	if historyFile == "" {
-		entries = s.history
-	} else {
-		file, err := os.Open(historyFile)
-		if err != nil {
-			return "", err
+	if len(args) > 1 && args[0] == "-r" {
+		argFilePath := args[1]
+		externalFileEntries, err2 := getEntriesFromFile(argFilePath)
+		if err2 != nil {
+			return "", err2
 		}
-		defer file.Close()
-
-		scanner := bufio.NewScanner(file)
-		for scanner.Scan() {
-			entries = append(entries, scanner.Text())
+		for _, entry := range externalFileEntries {
+			s.rl.SaveHistory(entry)
+			s.history = append(s.history, entry)
 		}
+		return "", nil
 	}
+
 	var sb strings.Builder
 
 	start := 0
 
-	if n > 0 && n < len(entries) {
-		start = len(entries) - n
+	if n > 0 && n < len(s.history) {
+		start = len(s.history) - n
 	}
 
-	for i := start; i < len(entries); i++ {
-		sb.WriteString(fmt.Sprintf("\t%d %s\n", i+1, entries[i]))
+	for i := start; i < len(s.history); i++ {
+		sb.WriteString(fmt.Sprintf("\t%d %s\n", i+1, s.history[i]))
 	}
 
 	return sb.String(), nil
 
+}
+
+func getEntriesFromFile(path string) ([]string, error) {
+	var entries []string
+	file, fileErr := os.Open(path)
+	if fileErr != nil {
+		return nil, fileErr
+	}
+	defer file.Close()
+
+	scanner := bufio.NewScanner(file)
+	for scanner.Scan() {
+		entries = append(entries, scanner.Text())
+	}
+	return entries, nil
 }
 
 // declareVars parses a `name=value` declaration and stores it in s.vars.
