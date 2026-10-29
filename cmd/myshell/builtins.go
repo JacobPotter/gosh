@@ -66,7 +66,7 @@ func (s *Shell) handleBuiltins(cmd builtin, args []string, stdoutWriter io.Write
 	case Declare:
 		return s.executeDeclare(args)
 	case History:
-		return s.executeHistory()
+		return s.executeHistory(args)
 	default:
 		return "", nil
 	}
@@ -246,25 +246,45 @@ func (s *Shell) executeDeclare(args []string) (string, error) {
 	}
 }
 
-func (s *Shell) executeHistory() (string, error) {
-	historyFile := s.rl.Config.HistoryFile
-	if historyFile == "" {
-		return "", errors.New("history: history file not specified")
-	}
-	file, err := os.Open(historyFile)
-	if err != nil {
-		return "", err
-	}
-	defer file.Close()
+func (s *Shell) executeHistory(args []string) (string, error) {
+	var (
+		n   int
+		err error
+	)
 
+	if len(args) == 1 {
+		n, err = strconv.Atoi(args[0])
+		if err != nil {
+			return "", fmt.Errorf("history: %s: numeric argument required", args[0])
+		}
+	}
+	historyFile := s.rl.Config.HistoryFile
 	var entries []string
-	scanner := bufio.NewScanner(file)
-	for scanner.Scan() {
-		entries = append(entries, scanner.Text())
+
+	if historyFile == "" {
+		entries = s.history
+	} else {
+		file, err := os.Open(historyFile)
+		if err != nil {
+			return "", err
+		}
+		defer file.Close()
+
+		scanner := bufio.NewScanner(file)
+		for scanner.Scan() {
+			entries = append(entries, scanner.Text())
+		}
 	}
 	var sb strings.Builder
-	for i, entry := range entries {
-		sb.WriteString(fmt.Sprintf("\t%d %s\n", i+1, entry))
+
+	start := 0
+
+	if n > 0 && n < len(entries) {
+		start = len(entries) - n
+	}
+
+	for i := start; i < len(entries); i++ {
+		sb.WriteString(fmt.Sprintf("\t%d %s\n", i+1, entries[i]))
 	}
 
 	return sb.String(), nil
