@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"io"
 	"os"
-	"path/filepath"
 	"strings"
 
 	"github.com/chzyer/readline"
@@ -24,6 +23,7 @@ type Shell struct {
 	// inSubshell marks a clone made by subshell() for a builtin pipeline stage. In a subshell,
 	// builtins must not affect the parent process (see executeExit and executeCd).
 	inSubshell bool
+	history    []string
 }
 
 // NewShell constructs a new Shell instance with the provided standard streams and initializes executable discovery.
@@ -52,20 +52,20 @@ func NewShell(stdin io.Reader, stdout, stderr io.Writer) *Shell {
 	}
 	executables := findExecutables(paths)
 
-	var historyFile string
-	if homeDir, err := os.UserHomeDir(); err == nil && homeDir != "" {
-		historyFile = filepath.Join(homeDir, ".myshell_history")
-	}
+	//var historyFile string
+	//if homeDir, err := os.UserHomeDir(); err == nil && homeDir != "" {
+	//	historyFile = filepath.Join(homeDir, ".myshell_history")
+	//}
 
 	completer := newShellCompleter(executables, stderr)
 
 	cfg := &readline.Config{
 		Prompt:       "$ ",
 		AutoComplete: completer,
-		HistoryFile:  historyFile,
-		Stdin:        stdinCloser,
-		Stdout:       stdout,
-		Stderr:       stderr,
+		//HistoryFile:  historyFile,
+		Stdin:  stdinCloser,
+		Stdout: stdout,
+		Stderr: stderr,
 		FuncGetWidth: func() int {
 			w := readline.GetScreenWidth()
 			if w <= 0 {
@@ -101,8 +101,8 @@ func NewShell(stdin io.Reader, stdout, stderr io.Writer) *Shell {
 // is enough because executable holds only strings and a bool.
 func (s *Shell) subshell() *Shell {
 	executables := make(map[string]executable, len(s.executables))
-	for name, executable := range s.executables {
-		executables[name] = executable
+	for name, e := range s.executables {
+		executables[name] = e
 	}
 	vars := make(map[string]string, len(s.vars))
 	for name, value := range s.vars {
@@ -171,7 +171,10 @@ func (s *Shell) Run() error {
 			continue
 		}
 
+		s.history = append(s.history, line)
+
 		_ = s.executeCommands(c)
+
 	}
 }
 
