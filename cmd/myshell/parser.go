@@ -12,6 +12,9 @@ type redirect struct {
 	file   string // target file name; empty if the operator had no file name
 }
 
+// Command is one simple command: a pipeline stage, or the whole line when there is no pipe.
+// name is empty only for a bare redirection (such as `> f`) or an expansion that produced no
+// words; parseCommand rejects empty names inside a multi-stage pipeline.
 type Command struct {
 	name      string
 	args      []string
@@ -20,19 +23,25 @@ type Command struct {
 
 // CmdInput encapsulates a parsed command line, which may contain a pipeline.
 type CmdInput struct {
-	commands      []Command
+	// commands are the pipeline stages in order: empty for a blank line, one for a plain command.
+	commands []Command
+	// backgroundCmd is set when an unquoted & appears anywhere on the line. It applies to the whole
+	// line, so for a pipeline the entire pipeline runs in the background.
 	backgroundCmd bool
 }
 
+// tokenKind identifies what a token produced by tokenize represents.
 type tokenKind int
 
 const (
 	tokWord       tokenKind = iota // a command, argument, or file name (quotes/escapes already resolved)
 	tokRedirect                    // >, 1>, 2>, >>, 1>>, 2>>
 	tokBackground                  // &
-	tokPiped                       // tokPiped represents a token used in a command pipeline.
+	tokPiped                       // | separates pipeline stages
 )
 
+// token is a single lexical element of a command line. Fields other than kind apply only to the
+// kinds noted on them.
 type token struct {
 	kind   tokenKind
 	text   string // tokWord only
@@ -166,6 +175,7 @@ func tokenize(input string, vars map[string]string) []token {
 			}
 			tokens = append(tokens, op)
 		case r == '|':
+			// Like &, an unquoted | ends the pending word, so "a|b" is a, |, b.
 			op := token{kind: tokPiped}
 			flush()
 			tokens = append(tokens, op)
@@ -183,7 +193,8 @@ func tokenize(input string, vars map[string]string) []token {
 }
 
 // parseCommand parses a raw shell command line string into a structured CmdInput.
-// It handles single quotes, double quotes, escape sequences, and stdout/stderr redirection operators (>, 1>, 2>, >>, 1>>, 2>>).
+// It handles single quotes, double quotes, escape sequences, stdout/stderr redirection operators
+// (>, 1>, 2>, >>, 1>>, 2>>), pipes, and the background operator.
 //
 // Shell variables set with declare are expanded as $name or ${name} while tokenizing, using the
 // same quoting rules as bash: not inside single quotes, not after a backslash. An unset variable
@@ -192,9 +203,12 @@ func tokenize(input string, vars map[string]string) []token {
 // Each redirect operator becomes its own entry in the current Command's redirects, in source
 // order. The first word after an operator is that redirect's file name; any further words are
 // ordinary arguments, as in bash. An operator with no following word keeps an empty file name.
-// Unquoted pipes separate commands into pipeline stages.
+//
+// Unquoted pipes separate commands into pipeline stages. Redirects belong to the stage they
+// appear in, and an & anywhere on the line marks the whole line as a background command.
+// A pipeline with an empty stage (`| ls`, `ls |`, `a | | b`) is rejected with
+// errEmptyPipeSegment; a blank line or a lone `&` parses to no commands without error.
 func (s *Shell) parseCommand(cmdString string) (CmdInput, error) {
-
 	tokens := tokenize(cmdString, s.vars)
 
 	var (
@@ -204,6 +218,8 @@ func (s *Shell) parseCommand(cmdString string) (CmdInput, error) {
 		pending = -1 // index in curCmd.redirects still waiting for its file name, or -1
 	)
 
+	// finishCmd closes the stage being built: the first word becomes the name, the rest are
+	// arguments. A stage with no words keeps an empty name (it may still carry redirects).
 	finishCmd := func() {
 		if len(words) > 0 {
 			curCmd.name = words[0]
@@ -213,6 +229,9 @@ func (s *Shell) parseCommand(cmdString string) (CmdInput, error) {
 		curCmd, words, pending = Command{}, nil, -1
 	}
 
+	// Each pipe closes the stage before it, so with N pipes the loop yields N stages and the
+	// trailing stage is added after it. Without a pipe, the final stage is added only if it holds
+	// something, which keeps blank input and a lone & from producing an empty command.
 	sawPipe := false
 	for _, t := range tokens {
 		switch t.kind {

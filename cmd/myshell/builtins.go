@@ -72,6 +72,10 @@ func (s *Shell) executeEcho(args []string) (string, error) {
 }
 
 // executeExit terminates the process with the specified integer exit code, defaulting to 0.
+//
+// A non-numeric code is an error and the shell keeps running. In a subshell (a builtin pipeline
+// stage, as in `exit | cat`) the code is still validated, but nothing is terminated: exit ends
+// only that stage, as in bash, so it just returns.
 func (s *Shell) executeExit(args []string) error {
 	if len(args) == 0 {
 		if s.inSubshell {
@@ -115,6 +119,10 @@ func (s *Shell) executePwd() (string, error) {
 }
 
 // executeCd changes the working directory, supporting tilde (~) expansion for the user's HOME.
+//
+// In a subshell (a builtin pipeline stage) the process working directory must not change, since
+// it is shared with the real shell and with other stages. The target is only checked to be an
+// existing directory, and errors are reported with the same message as in the shell itself.
 func (s *Shell) executeCd(args []string) error {
 	if len(args) == 0 {
 		return nil
@@ -139,7 +147,8 @@ func (s *Shell) executeCd(args []string) error {
 }
 
 // executeJobs returns every job currently tracked by the shell (running and finished).
-// It delegates directly to s.formatJobs.
+// It delegates directly to s.formatJobs. In a pipeline stage it sees a snapshot of the jobs taken
+// when the stage started, and reaping done jobs there does not affect the real shell.
 func (s *Shell) executeJobs() (string, error) {
 	if s == nil {
 		return "", errors.New("shell is nil")
@@ -288,6 +297,9 @@ func (s *Shell) getVarDeclaration(varName string) (string, error) {
 
 }
 
+// printCompletionSpecs prints a `complete -C '<script>' <cmd>` line to stdoutWriter for every
+// command in commands that has a completer script, and a "no completion specification" message
+// to stderrWriter for the rest.
 func (s *Shell) printCompletionSpecs(commands []string, stdoutWriter io.Writer, stderrWriter io.Writer) {
 	for _, cmd := range commands {
 		exec, ok := s.executables[cmd]
@@ -325,6 +337,7 @@ func (s *Shell) unregisterCompleterScript(cmd string) {
 	s.executables[cmd] = exec
 }
 
+// padString right-pads s with spaces to width; longer strings are returned unchanged.
 func padString(s string, width int) string {
 	if len(s) >= width {
 		return s
