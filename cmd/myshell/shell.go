@@ -53,20 +53,17 @@ func NewShell(stdin io.Reader, stdout, stderr io.Writer) *Shell {
 	}
 	executables := findExecutables(paths)
 
-	//var historyFile string
-	//if homeDir, err := os.UserHomeDir(); err == nil && homeDir != "" {
-	//	historyFile = filepath.Join(homeDir, ".myshell_history")
-	//}
+	historyFile := os.Getenv("HISTFILE")
 
 	completer := newShellCompleter(executables, stderr)
 
 	cfg := &readline.Config{
 		Prompt:       "$ ",
 		AutoComplete: completer,
-		//HistoryFile:  historyFile,
-		Stdin:  stdinCloser,
-		Stdout: stdout,
-		Stderr: stderr,
+		HistoryFile:  historyFile,
+		Stdin:        stdinCloser,
+		Stdout:       stdout,
+		Stderr:       stderr,
 		FuncGetWidth: func() int {
 			w := readline.GetScreenWidth()
 			if w <= 0 {
@@ -83,11 +80,12 @@ func NewShell(stdin io.Reader, stdout, stderr io.Writer) *Shell {
 		rl = nil
 	}
 
-	//history, err := getEntriesFromFile(historyFile)
+	history, err := getEntriesFromFile(historyFile)
 	if err != nil {
-		initErr = err
-		rl = nil
+		history = nil
 	}
+
+	historyWritePos := len(history)
 
 	return &Shell{
 		rl:          rl,
@@ -95,7 +93,8 @@ func NewShell(stdin io.Reader, stdout, stderr io.Writer) *Shell {
 		executables: executables,
 		stdout:      stdout,
 		stderr:      stderr,
-		//history:     history,
+		history:     history,
+		historyWritePos: historyWritePos,
 	}
 }
 
