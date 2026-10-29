@@ -29,6 +29,8 @@ const (
 	Complete builtin = "complete"
 	// Declare declares variables and functions.
 	Declare builtin = "declare"
+	// History lists the previously executed commands in the shell session.
+	History builtin = "history"
 )
 
 var builtins = []builtin{
@@ -40,6 +42,7 @@ var builtins = []builtin{
 	Jobs,
 	Complete,
 	Declare,
+	History,
 }
 
 // handleBuiltins routes execution of a builtin command to its specialized handler.
