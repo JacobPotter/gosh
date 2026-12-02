@@ -88,12 +88,12 @@ func NewShell(stdin io.Reader, stdout, stderr io.Writer) *Shell {
 	historyWritePos := len(history)
 
 	return &Shell{
-		rl:          rl,
-		initErr:     initErr,
-		executables: executables,
-		stdout:      stdout,
-		stderr:      stderr,
-		history:     history,
+		rl:              rl,
+		initErr:         initErr,
+		executables:     executables,
+		stdout:          stdout,
+		stderr:          stderr,
+		history:         history,
 		historyWritePos: historyWritePos,
 	}
 }

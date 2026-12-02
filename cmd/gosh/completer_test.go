@@ -846,7 +846,7 @@ func TestShellCompleter_CompletePath_TildeExpansion(t *testing.T) {
 		t.Skip("skipping tilde expansion test: user home dir unavailable")
 	}
 
-	testSubDirName := "test_myshell_tilde_test_" + t.Name()
+	testSubDirName := "test_gosh_tilde_test_" + t.Name()
 	targetPath := filepath.Join(homeDir, testSubDirName)
 	if err := os.MkdirAll(targetPath, 0755); err != nil {
 		t.Skipf("cannot create test directory in home %v", err)

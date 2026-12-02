@@ -10,21 +10,21 @@ import (
 	"testing"
 )
 
-// shellBinary is the path of the myshell binary built once for all integration tests.
+// shellBinary is the path of the gosh binary built once for all integration tests.
 var shellBinary string
 
 func TestMain(m *testing.M) {
-	dir, err := os.MkdirTemp("", "myshell-integration-")
+	dir, err := os.MkdirTemp("", "gosh-integration-")
 	if err != nil {
 		panic(err)
 	}
-	shellBinary = filepath.Join(dir, "myshell")
+	shellBinary = filepath.Join(dir, "gosh")
 
 	build := exec.Command("go", "build", "-o", shellBinary, ".")
 	build.Stderr = os.Stderr
 	if err := build.Run(); err != nil {
 		_ = os.RemoveAll(dir)
-		panic("failed to build myshell for integration tests: " + err.Error())
+		panic("failed to build gosh for integration tests: " + err.Error())
 	}
 
 	code := m.Run()
