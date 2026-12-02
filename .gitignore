@@ -1,2 +1,16 @@
-.junie
+# Binaries
+/gosh
 /myshell
+*.test
+
+# Coverage
+coverage.out
+*.coverprofile
+
+# OS and editor files
+.DS_Store
+.idea/
+.vscode/
+
+# Local agent files
+.junie/
